@@ -83,7 +83,7 @@ if (window.speechSynthesis) {
   findVoice();
   window.speechSynthesis.addEventListener?.('voiceschanged', findVoice);
 }
-function say(text) {
+export function say(text) {
   if (!text || !speechOn() || !window.speechSynthesis) return;
   try {
     window.speechSynthesis.cancel();

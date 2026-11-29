@@ -708,3 +708,40 @@ input[type='color'] { width: 64px; height: 48px; border: 2px solid var(--line); 
 .copy-cell.right { box-shadow: 0 0 0 3px var(--good); }
 .copy-cell.wrong { box-shadow: 0 0 0 3px var(--bad); }
 .copy-count { display: inline-block; min-width: 1.4em; font-size: 40px; color: var(--kid); }
+
+/* ---------- My fish jar style (fish.js) ---------- */
+.tank-glass { fill: none; stroke: #93c5fd; stroke-width: 3; }
+.fish-label { font-size: 9px; font-weight: 800; fill: #fff; text-anchor: middle; dominant-baseline: central; }
+.fish-swim {
+  transform: translate(var(--x0), var(--y));
+  animation: fish-swim 18s ease-in-out infinite;
+  transition: transform 1.1s ease-in-out;
+}
+.fish-flip { animation: fish-flip 18s step-end infinite; transition: transform 0.3s; }
+.fish-swim.feeding, .fish-swim.feeding .fish-flip { animation: none; }
+.fish-tail { transform-box: fill-box; transform-origin: right center; animation: fish-wag 0.9s ease-in-out infinite alternate; }
+.fish-pec { transform-box: fill-box; transform-origin: top center; animation: fish-wag 0.5s ease-in-out infinite alternate; }
+.fish-swim.happy .fish-wig { filter: drop-shadow(0 0 4px #fde68a); }
+.fish-swim.full-wiggle .fish-wig { animation: fish-full 0.6s ease-in-out 2; }
+.pellet { fill: #92400e; }
+.pellet.drop { animation: pellet-drop 1.6s ease-in forwards; }
+.fish-bubble { fill: #fff; opacity: 0; animation: fish-bubble 3.5s ease-in infinite; }
+.sway { transform-box: fill-box; transform-origin: center bottom; animation: sway 4s ease-in-out infinite alternate; }
+.nest { animation: twinkle 3s ease-in-out infinite; }
+.kid-progress .fish-tank-art { cursor: pointer; }
+@keyframes fish-swim {
+  0%, 4% { transform: translate(var(--x0), var(--y)); }
+  46%, 52% { transform: translate(var(--x1), var(--y2)); }
+  96%, 100% { transform: translate(var(--x0), var(--y)); }
+}
+@keyframes fish-flip { 0% { transform: scaleX(1); } 49% { transform: scaleX(-1); } 98% { transform: scaleX(1); } }
+@keyframes fish-wag { from { transform: skewY(-6deg); } to { transform: skewY(6deg); } }
+@keyframes fish-full { 25% { transform: rotate(-10deg); } 75% { transform: rotate(10deg); } }
+@keyframes pellet-drop { 80% { transform: translateY(var(--fall)); opacity: 1; } 100% { transform: translateY(var(--fall)); opacity: 0; } }
+@keyframes fish-bubble { 10% { opacity: 0.8; } 100% { transform: translateY(var(--rise)); opacity: 0; } }
+@keyframes sway { from { transform: rotate(-3deg); } to { transform: rotate(3deg); } }
+.fish-fields { display: flex; flex-wrap: wrap; gap: 10px 14px; margin-bottom: 8px; }
+.fish-fields label { display: flex; flex-direction: column; gap: 4px; font-weight: 700; font-size: 15px; color: var(--muted); }
+@media (prefers-reduced-motion: reduce) {
+  .fish-swim, .fish-flip, .fish-tail, .fish-pec, .fish-bubble, .sway, .nest, .pellet.drop { animation: none; }
+}

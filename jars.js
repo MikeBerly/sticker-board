@@ -11,6 +11,8 @@
  * The prize math lives in app.js (jarHTML), so a new style only has to draw.
  */
 
+import { drawFishTank } from './fish.js';
+
 export const JAR_FLOOR = 258; // where an empty jar's fill sits
 export const JAR_SPAN = 162; // how far the fill rises to reach the top prize
 
@@ -32,6 +34,10 @@ const POTION_PATH =
 const DOME = 'M40,248 L40,124 A70,70 0 0 1 180,124 L180,248 Z';
 
 export const JAR_STYLES = {
+  fish: {
+    name: 'My fish',
+    draw: (a) => drawFishTank(a), // see fish.js
+  },
   potion: {
     name: 'Potion jar',
     draw({ y, from, key, color, marks }) {

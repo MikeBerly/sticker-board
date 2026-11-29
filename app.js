@@ -6,7 +6,8 @@ import { defaultData, normalize, balance, undoneIds, sortedTiers, uid } from './
 import { EMOJI_GROUPS, suggestEmoji } from './emoji.js';
 import { IDEAS } from './ideas.js';
 import { JAR_STYLES, JAR_FLOOR, JAR_SPAN } from './jars.js';
-import { createFun, speechOn, setSpeech } from './fun.js';
+import { createFun, speechOn, setSpeech, say as speak } from './fun.js';
+import { FISH_LOOKS, FISH_TANKS, FISH_DECOR, fishFor, startFishFeeding } from './fish.js';
 
 const UNLOCK_MINUTES = 5;
 const RELOAD_AFTER_AWAY_MS = 10 * 60000; // reopening the app after this long loads the newest version
@@ -751,6 +752,7 @@ const actions = {
     const k = kidById(kid);
     if (!k || !JAR_STYLES[style]) return;
     k.jarStyle = style;
+    if (style === 'fish' && !k.fish) k.fish = fishFor(k, data.kids.indexOf(k)); // first time: this kid's fish
     data.events.push({ id: uid(), type: 'pref', kidId: k.id, key: 'jarStyle', value: style, at: nowIso() });
     if (isUnlocked()) extendUnlock();
     await commit();
@@ -856,6 +858,20 @@ app.addEventListener('change', async (e) => {
     }
     case 'item-tier': item.tier = t.value; break;
     case 'sound': data.settings.sound = t.checked; break;
+    case 'fish-name':
+    case 'fish-look':
+    case 'fish-tank':
+    case 'fish-decor':
+    case 'fish-since': {
+      const fish = (kid.fish = fishFor(kid, data.kids.indexOf(kid)));
+      const key = f.slice(5);
+      const v = t.value.trim();
+      if (key === 'since' && !/^\d{4}-\d{2}-\d{2}$/.test(v)) break;
+      fish[key] = key === 'name' ? v.slice(0, 20) : v;
+      if (isUnlocked()) extendUnlock();
+      await commit();
+      return render(); // redraw the previews
+    }
     case 'brush-seconds': data.settings.brushSeconds = toInt(t.value, 30, 300) || 60; break;
     case 'speak': setSpeech(t.checked); return; // this iPad only, not synced
     default: return;
@@ -933,7 +949,7 @@ function jarHTML(kid, bal, styleId = jarStyleOf(kid)) {
 
   const style = JAR_STYLES[styleId] || JAR_STYLES.potion;
   return `<svg class="jar" viewBox="0 0 262 272" role="img" aria-label="${esc(kid.name)}'s ${esc(style.name.toLowerCase())}: ${Math.max(bal, 0)} stickers">
-    ${style.draw({ y, from, key, color: kid.color, bal, full: bal >= top, marks, tiers, top, prevBal: pop && pop.kidId === kid.id ? pop.from : bal })}
+    ${style.draw({ kid, y, from, key, color: kid.color, bal, full: bal >= top, marks, tiers, top, prevBal: pop && pop.kidId === kid.id ? pop.from : bal })}
   </svg>`;
 }
 
@@ -1272,6 +1288,7 @@ function kidSettings(kid) {
         </button>`
       )
       .join('')}</div>
+    ${jarStyleOf(kid) === 'fish' ? fishSettingsHTML(kid) : ''}
     <h3>Color</h3>
     <div class="potion-row">
       <div class="jar-preview">${jarHTML(kid, balance(data, kid.id))}</div>
@@ -1296,6 +1313,21 @@ function kidSettings(kid) {
     <button class="btn ghost small" data-action="add-item" ${k} data-list="prizes">＋ Add prize</button>
     <div class="danger-zone"><button class="btn danger small" data-action="del-kid" ${k}>Remove ${esc(kid.name)}</button></div>
   </section>`;
+}
+
+function fishSettingsHTML(kid) {
+  const f = fishFor(kid, data.kids.indexOf(kid));
+  const k = `data-kid="${esc(kid.id)}"`;
+  const opts = (all, cur) => Object.entries(all).map(([id, v]) => `<option value="${id}"${id === cur ? ' selected' : ''}>${esc(typeof v === 'string' ? v : v.name)}</option>`).join('');
+  return `<h3>🐟 ${esc(kid.name)}'s fish</h3>
+    <div class="fish-fields">
+      <label>Name<input class="field" data-field="fish-name" ${k} value="${esc(f.name)}" maxlength="20" placeholder="Fish name"></label>
+      <label>Colours<select class="field" data-field="fish-look" ${k}>${opts(FISH_LOOKS, f.look)}</select></label>
+      <label>Tank<select class="field" data-field="fish-tank" ${k}>${opts(FISH_TANKS, f.tank)}</select></label>
+      <label>Decoration<select class="field" data-field="fish-decor" ${k}>${opts(FISH_DECOR, f.decor)}</select></label>
+      <label>Arrived<input class="field" type="date" data-field="fish-since" ${k} value="${esc(f.since)}"></label>
+    </div>
+    <p class="hint">The fish grows a little each day from when it arrived. Stickers add things to the tank, and tapping the water on ${esc(kid.name)}'s page feeds it.</p>`;
 }
 
 function settingsView() {
@@ -1579,6 +1611,7 @@ async function startBoard() {
 let funStarted = false;
 
 async function init() {
+  startFishFeeding({ root: app, say: speak, chime }); // tap the tank to feed the fish (fish.js)
   // A save the cloud refused (e.g. a permissions rule) would otherwise only show up later as a lost change.
   window.addEventListener('sync-error', (e) => {
     const code = e.detail?.code ? ` (${e.detail.code})` : '';
