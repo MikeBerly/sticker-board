@@ -101,8 +101,54 @@ async function lowOnSpace() {
   }
 }
 
+/*
+ * Some iPads (often ones with Screen Time web filters) never get a live connection to Firestore: nothing
+ * arrives from the other devices, with no error. If nothing has come from the server 15 seconds after
+ * loading while online, restart using long polling, a plainer connection that gets through. If even that
+ * hears nothing, report it (store.disconnected and a 'sync-offline' event) so the app can say so.
+ */
+const POLL_KEY = 'stickerBoard.firestoreLongPolling';
+const POLL_DAYS = 14;
+const POLL_TRIED = 'stickerBoard.firestoreLongPollingTried';
+function pollFlagged() {
+  try {
+    const at = Number(localStorage.getItem(POLL_KEY));
+    return !!at && Date.now() - at < POLL_DAYS * 864e5;
+  } catch {
+    return false;
+  }
+}
+
 export async function createFirebaseStore(config, familyId, { mirror: localMirror, preSync }) {
   const inMemory = memoryFlagged() || (await lowOnSpace());
+  const longPoll = pollFlagged();
+  let heardServer = false;
+  const heard = (snap) => {
+    if (snap?.metadata && !snap.metadata.fromCache) heardServer = true;
+  };
+  let checking = false;
+  function checkConnection() {
+    if (checking) return;
+    checking = true;
+    setTimeout(() => {
+      if (heardServer || !navigator.onLine) return;
+      let tried = false;
+      try {
+        tried = !!sessionStorage.getItem(POLL_TRIED);
+      } catch {}
+      if (!longPoll && !tried) {
+        try {
+          localStorage.setItem(POLL_KEY, String(Date.now()));
+          sessionStorage.setItem(POLL_TRIED, '1');
+          console.warn('No live connection to Firestore; restarting with long polling');
+          location.reload();
+          return;
+        } catch {}
+      }
+      store.disconnected = true;
+      window.dispatchEvent(new CustomEvent('sync-offline'));
+    }, 15000);
+  }
   let switching = false;
   const onBroken = (err) => {
     if (isQuota(err) && !inMemory) {
@@ -138,7 +184,9 @@ export async function createFirebaseStore(config, familyId, { mirror: localMirro
     // Keeps a copy on the device so the board opens and works offline, then syncs later.
     // On an iPad that's out of storage space, keep it in memory instead (see MEMORY_KEY above).
     localCache: inMemory ? F.memoryLocalCache() : F.persistentLocalCache({ tabManager: F.persistentMultipleTabManager() }),
+    ...(longPoll ? { experimentalForceLongPolling: true } : {}),
   });
+  if (longPoll) console.info('Firestore is using long polling on this device');
   const familyRef = F.doc(db, 'families', familyId);
   const eventsCol = F.collection(familyRef, 'events');
 
@@ -161,6 +209,8 @@ export async function createFirebaseStore(config, familyId, { mirror: localMirro
   const store = {
     name: 'synced',
     inMemory,
+    longPoll,
+    disconnected: false,
     remoteEmpty: false,
 
     auth: {
@@ -192,7 +242,7 @@ export async function createFirebaseStore(config, familyId, { mirror: localMirro
         try {
           return F.onSnapshot(
             F.doc(familyRef, 'live', name),
-            (snap) => cb(snap.exists() ? snap.data() : {}),
+            (snap) => (heard(snap), cb(snap.exists() ? snap.data() : {})),
             (err) => (onBroken(err), onError?.(err))
           );
         } catch (err) {
@@ -227,7 +277,9 @@ export async function createFirebaseStore(config, familyId, { mirror: localMirro
       try {
         // Offline, Firestore can take a long time to give up; don't keep the kids waiting.
         const slow = new Promise((_, reject) => setTimeout(() => reject(new Error('Sync is slow to answer')), LOAD_WAIT_MS));
+        checkConnection();
         [famSnap, evSnap] = await Promise.race([Promise.all([F.getDoc(familyRef), F.getDocs(eventsCol)]), slow]);
+        heard(famSnap);
       } catch (err) {
         // Offline (or very slow): show this device's last copy. Live updates arrive once it reconnects.
         console.warn('Sync unavailable, using this device’s copy', err);
@@ -299,11 +351,13 @@ export async function createFirebaseStore(config, familyId, { mirror: localMirro
       };
       const opts = { includeMetadataChanges: true };
       const stopMeta = F.onSnapshot(familyRef, opts, (snap) => {
+        heard(snap);
         if (snap.metadata.hasPendingWrites || !snap.exists()) return; // our own write, already applied
         meta = metaOf(snap.data());
         emit();
       }, onBroken);
       const stopEvents = F.onSnapshot(eventsCol, opts, (snap) => {
+        heard(snap);
         if (snap.metadata.hasPendingWrites) return;
         events.clear();
         snap.forEach((d) => events.set(d.id, d.data()));
