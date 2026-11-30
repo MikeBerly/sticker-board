@@ -1396,6 +1396,11 @@ function syncPanelHTML() {
     <p class="hint">Changes show up on every signed-in device within a few seconds. Without internet, changes are kept and sent once it reconnects.</p>
     <p class="backup-status">Signed in as ${esc(store.auth.user?.email || '')}</p>
     ${
+      store.disconnected
+        ? '<p class="backup-status warn">This iPad isn\'t receiving updates from the other devices. Check its Wi-Fi. If it has Screen Time limits on websites (Settings → Screen Time → Content & Privacy Restrictions → App Store, Media, Web & Games → Web Content), allow firestore.googleapis.com, or set it to Unrestricted, then reopen the app.</p>'
+        : ''
+    }
+    ${
       store.inMemory
         ? '<p class="backup-status warn">Safari won\'t let the app save its offline copy on this iPad (its storage limit for the app is full), so the board isn\'t kept for offline use here. It still syncs normally while online. If you see this for long, removing the app from the Home Screen and adding it again resets that storage.</p>'
         : ''
@@ -1613,6 +1618,7 @@ let funStarted = false;
 async function init() {
   startFishFeeding({ root: app, say: speak, chime }); // tap the tank to feed the fish (fish.js)
   // A save the cloud refused (e.g. a permissions rule) would otherwise only show up later as a lost change.
+  window.addEventListener('sync-offline', () => toast("⚠️ This iPad isn't getting updates from the other iPads. A grown-up can check ⚙️ Settings → Syncing."));
   window.addEventListener('sync-error', (e) => {
     const code = e.detail?.code ? ` (${e.detail.code})` : '';
     toast(`⚠️ That change didn't reach the cloud${code}. It may not stay.`);

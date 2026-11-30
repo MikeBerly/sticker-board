@@ -894,6 +894,7 @@ export function createFun(ctx) {
     shell: (kid, title, body) => shell(kid, title, kidHref(kid, 'together'), 'Together', body),
     soloShell: (kid, title, body) => shell(kid, title, kidHref(kid, 'play'), 'Play', body),
     freshHere,
+    syncProblem: () => !!store.disconnected,
     forced: () => Date.now() < forceUntil,
     force: () => (forceUntil = Date.now() + 30 * 60000),
     kids: () => ctx.data().kids,

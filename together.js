@@ -82,6 +82,12 @@ export function togetherGames(k) {
     };
     k.presence(kid, fail);
     onCleanup(live.watch('here', (h) => ((here = k.freshHere(h)), paint()), fail));
+    // This iPad can't hear the other iPads at all: say so plainly.
+    const offline = () =>
+      fail({ code: 'not connected', message: "This iPad isn't receiving anything from the other iPads. A grown-up can check ⚙️ Settings → Syncing." });
+    if (k.syncProblem()) offline();
+    window.addEventListener('sync-offline', offline);
+    onCleanup(() => window.removeEventListener('sync-offline', offline));
     // "Start anyway" in the waiting message: trust that the sibling is there.
     listen((e) => {
       if (!e.target.closest('[data-force]')) return;
