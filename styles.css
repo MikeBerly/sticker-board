@@ -745,3 +745,28 @@ input[type='color'] { width: 64px; height: 48px; border: 2px solid var(--line); 
 @media (prefers-reduced-motion: reduce) {
   .fish-swim, .fish-flip, .fish-tail, .fish-pec, .fish-bubble, .sway, .nest, .pellet.drop { animation: none; }
 }
+
+/* ---------- I Spy (ispy.js) ---------- */
+.ispy-top, .ispy-clue { display: flex; flex-direction: column; align-items: center; gap: 8px; }
+.ispy-themes { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; }
+.ispy-wrap { width: 100%; max-width: 980px; margin: 0 auto; }
+.ispy-svg { width: 100%; height: auto; display: block; border-radius: 22px; box-shadow: 0 6px 0 rgba(0, 0, 0, 0.1); }
+.ispy-item { cursor: pointer; }
+.ispy-hit { fill: transparent; }
+.ispy-item.found .ispy-hit { fill: rgba(250, 204, 21, 0.35); stroke: #facc15; stroke-width: 3; }
+.ispy-item.secret .ispy-hit { fill: rgba(255, 255, 255, 0.4); stroke: #fff; stroke-width: 3; stroke-dasharray: 5 4; }
+.ispy-item.nope-mark { opacity: 0.35; }
+.ispy-item.nope { animation: shake 0.35s; transform-box: fill-box; transform-origin: center; }
+.ispy-list { display: flex; flex-wrap: wrap; gap: 10px; justify-content: center; align-items: center; }
+.ispy-chip {
+  display: flex; align-items: center; gap: 8px; padding: 8px 16px 8px 10px; border-radius: 999px; border: 3px solid var(--line);
+  background: #fff; font-size: 19px; font-weight: 800; color: var(--ink);
+}
+.ispy-chip .chip-art { font-size: 34px; line-height: 1; display: inline-grid; place-items: center; }
+.chip-fish { width: 48px; height: 38px; }
+.ispy-chip.got { border-color: var(--good); background: #dcfce7; }
+.ispy-chip b { color: var(--good); font-size: 22px; }
+.clue-card { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; justify-content: center; background: #fff; border-radius: 24px; padding: 10px 22px; font-size: 24px; font-weight: 800; box-shadow: 0 0 0 4px var(--kid); }
+.clue-big { font-size: 56px; line-height: 1; color: var(--kid); }
+.clue-swatch { width: 52px; height: 52px; border-radius: 50%; border: 3px solid var(--line); }
+.clue-and { color: var(--muted); font-size: 18px; }

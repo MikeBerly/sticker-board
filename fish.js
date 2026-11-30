@@ -42,7 +42,7 @@ const TANKS = {
   wide: { x0: 14, x1: 194, y0: 78, y1: 226, fish: 1.1 },
 };
 
-function betta(look, flipId) {
+export function betta(look, flipId) {
   const L = FISH_LOOKS[look] || FISH_LOOKS.pink;
   const marble = L.marble
     ? `<ellipse cx="-6" cy="-4" rx="9" ry="5" fill="${L.marble[0]}" opacity=".85"/><ellipse cx="6" cy="3" rx="6" ry="4" fill="${L.marble[1]}" opacity=".8"/>
