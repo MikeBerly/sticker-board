@@ -57,7 +57,8 @@ export function moreGames(k, { frame, partnerOf, soloLive }) {
     const sib = k.others(kid)[0];
     const box = app.querySelector('.together-status');
     if (box && !box.dataset.shown)
-      box.innerHTML = `<p class="backup-status">👋 Open this game on ${esc(sib?.name || 'the other')}'s iPad too, then tap again. To play right now, try the 🤖 robot games in the Play menu.</p>`;
+      box.innerHTML = `<p class="backup-status">👋 Open this game on ${esc(sib?.name || 'the other')}'s iPad too, then tap again. To play right now, try the 🤖 robot games in the Play menu.
+        <button class="btn ghost small" data-force>${esc(sib?.name || 'They')} is here: start anyway</button></p>`;
     say(`Open this game on ${sib?.name || 'the other'}'s iPad too!`);
   }
   const nextOf = (players, id) => players[(players.indexOf(id) + 1) % players.length];

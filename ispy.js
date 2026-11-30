@@ -268,7 +268,9 @@ export function ispyGames(k, { frame, partnerOf, soloLive }) {
       const p = partnerOf(kid, here());
       if (!p) {
         const box = app.querySelector('.together-status');
-        if (box) box.innerHTML = `<p class="backup-status">👋 Open this game on ${esc(k.others(kid)[0]?.name || 'the other')}'s iPad too, then tap again. To play alone, try 🔍 I Spy in the Play menu.</p>`;
+        if (box)
+          box.innerHTML = `<p class="backup-status">👋 Open this game on ${esc(k.others(kid)[0]?.name || 'the other')}'s iPad too, then tap again. To play alone, try 🔍 I Spy in the Play menu.
+            <button class="btn ghost small" data-force>${esc(k.others(kid)[0]?.name || 'They')} is here: start anyway</button></p>`;
         return say(`Open this game on ${k.others(kid)[0]?.name || 'the other'}'s iPad too!`);
       }
       const r = { id: uid(), players: [kid.id, p.id], chooser: kid.id, theme: theme || rec.theme || 'farm', level: level || rec.level || 'easy', seed: Math.floor(Math.random() * 1e9), pick: -1, clue: null, hint: null, guesses: [], phase: 'choose' };
