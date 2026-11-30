@@ -785,6 +785,24 @@ export function createFun(ctx) {
     ping();
     every(ping, 10000);
   }
+  // "Who's here" is judged on this iPad's own clock: a sibling counts as here if a fresh ping from them
+  // arrived within PRESENCE_MS. (Comparing against the timestamp they wrote breaks when the two iPads'
+  // clocks disagree.)
+  const lastPing = {};
+  const heardAt = {};
+  function freshHere(rec) {
+    const now = Date.now();
+    for (const [id, v] of Object.entries(rec || {})) {
+      if (lastPing[id] === v) continue;
+      // A changed value means they just pinged. The very first value only counts if it looks recent.
+      if (lastPing[id] !== undefined || Math.abs(now - Number(v)) < PRESENCE_MS) heardAt[id] = now;
+      lastPing[id] = v;
+    }
+    return { ...heardAt };
+  }
+  // "Start anyway": if the here-check is ever wrong, a grown-up can start a together game regardless.
+  let forceUntil = 0;
+
   function friendsHTML(kid, here) {
     const now = Date.now();
     return others(kid)
@@ -827,7 +845,7 @@ export function createFun(ctx) {
     const stop = live.watch(
       'here',
       (rec) => {
-        here = rec || {};
+        here = freshHere(rec);
         const box = app.querySelector('.pals');
         if (box) box.innerHTML = friendsHTML(kid, here);
       },
@@ -875,6 +893,9 @@ export function createFun(ctx) {
     onCleanup: (fn) => cur?.cleanup.push(fn),
     shell: (kid, title, body) => shell(kid, title, kidHref(kid, 'together'), 'Together', body),
     soloShell: (kid, title, body) => shell(kid, title, kidHref(kid, 'play'), 'Play', body),
+    freshHere,
+    forced: () => Date.now() < forceUntil,
+    force: () => (forceUntil = Date.now() + 30 * 60000),
     kids: () => ctx.data().kids,
     failFor: (kid) => (err) => {
       showSetup(kid, err);

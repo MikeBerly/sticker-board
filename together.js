@@ -81,7 +81,15 @@ export function togetherGames(k) {
       if (box) box.innerHTML = k.friendsHTML(kid, here);
     };
     k.presence(kid, fail);
-    onCleanup(live.watch('here', (h) => ((here = h || {}), paint()), fail));
+    onCleanup(live.watch('here', (h) => ((here = k.freshHere(h)), paint()), fail));
+    // "Start anyway" in the waiting message: trust that the sibling is there.
+    listen((e) => {
+      if (!e.target.closest('[data-force]')) return;
+      k.force();
+      const box = app.querySelector('.together-status');
+      if (box) box.innerHTML = `<p class="backup-status">👍 OK! Tap the start button again.</p>`;
+      say('OK! Tap start again.');
+    });
     every(paint, 5000);
     return { fail, here: () => here };
   }
@@ -92,7 +100,7 @@ export function togetherGames(k) {
       k
         .others(kid)
         .filter((o) => here[o.id] && now - here[o.id] < k.PRESENCE_MS)
-        .sort((a, b) => here[b.id] - here[a.id])[0] || null
+        .sort((a, b) => here[b.id] - here[a.id])[0] || (k.forced() ? k.others(kid)[0] || null : null)
     );
   }
   const cheerScores = (players, scores) => {
