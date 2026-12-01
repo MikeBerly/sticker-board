@@ -770,3 +770,40 @@ input[type='color'] { width: 64px; height: 48px; border: 2px solid var(--line); 
 .clue-big { font-size: 56px; line-height: 1; color: var(--kid); }
 .clue-swatch { width: 52px; height: 52px; border-radius: 50%; border: 3px solid var(--line); }
 .clue-and { color: var(--muted); font-size: 18px; }
+
+/* ---------- My fish tank (tank.js) ---------- */
+.tank-page { display: flex; flex-direction: column; gap: 12px; align-items: center; }
+.tank-say { text-align: center; min-height: 1.3em; }
+.tank-scene { width: 100%; max-width: 900px; }
+.tank-svg { width: 100%; height: auto; display: block; touch-action: none; border-radius: 18px; }
+.tank-svg .deco { cursor: grab; }
+.tank-svg .deco.sel { filter: drop-shadow(0 0 4px #facc15) drop-shadow(0 0 2px #facc15); }
+.tank-svg .zzz { animation: twinkle 2s ease-in-out infinite; }
+.fish-swim.sleeping .fish-tail, .fish-swim.sleeping .fish-pec { animation-duration: 3s; }
+.fish-wig { transition: transform 0.3s; transform-box: fill-box; transform-origin: center; }
+.fish-wig.flare { transform: scale(1.25); filter: saturate(1.6); }
+.tank-meters { display: flex; flex-wrap: wrap; gap: 10px; justify-content: center; }
+.meter { display: grid; grid-template-columns: auto 90px; grid-template-rows: auto auto; column-gap: 6px; align-items: center; background: #fff; border-radius: 16px; padding: 6px 10px; }
+.meter span { grid-row: span 2; font-size: 24px; }
+.meter i { display: block; height: 10px; border-radius: 5px; background: linear-gradient(90deg, var(--good) calc(var(--v) * 100%), #e5e7eb 0); }
+.meter.low i { background: linear-gradient(90deg, #f59e0b calc(var(--v) * 100%), #e5e7eb 0); }
+.meter.heart i { background: linear-gradient(90deg, #f472b6 calc(var(--v) * 100%), #e5e7eb 0); }
+.meter small { font-size: 13px; font-weight: 800; color: var(--muted); }
+.tank-acts { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; width: 100%; max-width: 900px; }
+.tank-act { display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 10px 6px; border-radius: 20px; border: 3px solid var(--line); background: #fff; font-size: 17px; font-weight: 800; color: var(--ink); }
+.tank-act span { font-size: 36px; }
+.tank-act.due { border-color: #f59e0b; background: #fffbeb; animation: boing 1.6s ease-in-out infinite; }
+.tank-tip { text-align: center; font-size: 20px; margin: 0; max-width: 46ch; }
+.shelf-tabs { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; }
+.shelf { display: grid; grid-template-columns: repeat(auto-fill, minmax(70px, 1fr)); gap: 8px; width: 100%; max-width: 900px; }
+.shelf-item { height: 70px; border-radius: 16px; border: 2px solid var(--line); background: #fff; font-size: 38px; padding: 4px; display: grid; place-items: center; }
+.shelf-item svg { width: 100%; height: 100%; }
+.deco-tools { align-items: center; }
+.thermo { display: flex; align-items: center; gap: 16px; }
+.thermo-bar { position: relative; width: 280px; height: 26px; border-radius: 13px; background: linear-gradient(90deg, #60a5fa, #e5e7eb 40%, #e5e7eb 60%, #f87171); overflow: hidden; }
+.thermo-bar .zone { position: absolute; left: calc((25 - 20) / 12 * 100%); width: calc(3 / 12 * 100%); top: 0; bottom: 0; background: rgba(34, 197, 94, 0.55); }
+.thermo-bar i { position: absolute; top: -4px; bottom: -4px; width: 6px; left: calc(var(--t) * 100% - 3px); background: var(--ink); border-radius: 3px; z-index: 1; }
+.thermo b { font-size: 34px; }
+.thermo b.ok { color: var(--good); }
+.thermo b.off { color: #d97706; }
+@media (max-width: 700px) { .tank-acts { grid-template-columns: repeat(2, 1fr); } }
