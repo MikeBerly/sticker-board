@@ -11,7 +11,8 @@
  *            wishes: [{ id, name, emoji, tier?, at }] }],   ideas a kid suggested, waiting for a grown-up
  *   events: [ { id, type: 'earn' | 'redeem', kidId, amount, label, emoji, tier?, at }
  *           | { id, type: 'undo', ref, kidId, at }
- *           | { id, type: 'pref', kidId, key, value, at } ]   a kid setting (e.g. jarStyle); the latest wins
+ *           | { id, type: 'pref', kidId, key, value, at }
+ *           | { id, type: 'adjust', kidId, amount (+ or −), label, emoji, at } ]   a parent setting the count   a kid setting (e.g. jarStyle); the latest wins
  * }
  *
  * Totals are never stored: a kid's total = earned − redeemed, skipping undone events.
@@ -140,10 +141,12 @@ export function normalize(raw) {
         ? typeof e.ref === 'string'
         : e.type === 'pref'
           ? kidIds.has(e.kidId) && typeof e.key === 'string' && typeof e.value === 'string'
-          : (e.type === 'earn' || e.type === 'redeem') && kidIds.has(e.kidId)
+          : (e.type === 'earn' || e.type === 'redeem' || e.type === 'adjust') && kidIds.has(e.kidId)
     )
     .map((e) =>
-      e.type === 'pref'
+      e.type === 'adjust'
+        ? { id: str(e.id, uid()), type: 'adjust', kidId: e.kidId, amount: Math.round(Number(e.amount)) || 0, label: str(e.label, 'Adjustment'), emoji: str(e.emoji, '⚖️'), at: str(e.at, new Date().toISOString()) }
+        : e.type === 'pref'
         ? { id: str(e.id, uid()), type: 'pref', kidId: e.kidId, key: e.key, value: e.value, at: str(e.at, new Date().toISOString()) }
         : e.type === 'undo'
         ? { id: str(e.id, uid()), type: 'undo', ref: e.ref, kidId: str(e.kidId), at: str(e.at, new Date().toISOString()) }
@@ -176,7 +179,7 @@ export function balance(d, kidId) {
   let total = 0;
   for (const e of d.events) {
     if (e.kidId !== kidId || undone.has(e.id)) continue;
-    if (e.type === 'earn') total += e.amount;
+    if (e.type === 'earn' || e.type === 'adjust') total += e.amount; // an adjustment can be negative
     else if (e.type === 'redeem') total -= e.amount;
   }
   return total;

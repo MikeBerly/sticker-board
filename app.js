@@ -29,8 +29,11 @@ let selecting = null; // { kidId, ids: Set } while picking several history entri
 let play = null; // { kidId, extra }: pretend stickers in Play mode (never saved)
 let showUndone = false; // history: also list entries that were undone
 let historyFilter = 'all'; // which history entries are shown (and can be picked): 'all', 'earn' or 'redeem'
-const isHistoryEntry = (e) => e.type === 'earn' || e.type === 'redeem';
-const shownInHistory = (e) => isHistoryEntry(e) && (historyFilter === 'all' || e.type === historyFilter);
+const isHistoryEntry = (e) => e.type === 'earn' || e.type === 'redeem' || e.type === 'adjust';
+// Adjustments show with stickers earned.
+const shownInHistory = (e) => isHistoryEntry(e) && (historyFilter === 'all' || (e.type === 'adjust' ? 'earn' : e.type) === historyFilter);
+const signed = (e) => (e.type === 'redeem' ? -e.amount : e.amount);
+const amountText = (e) => `${signed(e) >= 0 ? '+' : '−'}${Math.abs(signed(e))}`;
 
 /* ---------- helpers ---------- */
 const esc = (s) =>
@@ -478,7 +481,7 @@ async function undo(eventId) {
   const ev = data.events.find((e) => e.id === eventId);
   if (!ev || undoneIds(data).has(eventId)) return;
   if (!(await requireParent())) return;
-  const what = ev.type === 'earn' ? `+${ev.amount} for “${ev.label}”` : `the ${ev.label} prize (${ev.amount} stickers back)`;
+  const what = ev.type === 'adjust' ? `the change to ${ev.amount >= 0 ? '+' : '−'}${Math.abs(ev.amount)} (“${ev.label}”)` : ev.type === 'earn' ? `+${ev.amount} for “${ev.label}”` : `the ${ev.label} prize (${ev.amount} stickers back)`;
   if (!(await confirmDialog('Undo this?', `Undo ${what}?`, 'Undo'))) return;
   data.events.push({ id: uid(), type: 'undo', ref: eventId, kidId: ev.kidId, at: nowIso() });
   await commit();
@@ -494,7 +497,7 @@ async function undoSelected() {
   const evs = data.events.filter((e) => selecting.ids.has(e.id) && !undone.has(e.id) && shownInHistory(e));
   if (!kid || !evs.length) return;
   if (!(await requireParent())) return;
-  const lost = evs.filter((e) => e.type === 'earn').reduce((n, e) => n + e.amount, 0);
+  const lost = evs.filter((e) => e.type !== 'redeem').reduce((n, e) => n + e.amount, 0);
   const prizes = evs.filter((e) => e.type === 'redeem');
   const back = prizes.reduce((n, e) => n + e.amount, 0);
   const parts = [];
@@ -747,6 +750,24 @@ const actions = {
     if (isUnlocked()) extendUnlock();
     await commit();
     render();
+  },
+  'set-count': async ({ kid }) => {
+    const k = kidById(kid);
+    const input = document.getElementById(`count-${kid}`);
+    if (!k || !input) return;
+    const target = toInt(input.value, 0, 999);
+    if (target == null) return toast('Type the number of stickers first.');
+    const now = Math.max(balance(data, k.id), 0);
+    const diff = target - balance(data, k.id);
+    if (!diff) return toast(`${k.name} already has ${target}.`);
+    if (!(await requireParent())) return;
+    const ok = await confirmDialog(`Set ${k.name} to ${target}?`, `${k.name} has ${now} now. This adds one entry of ${diff > 0 ? '+' : '−'}${Math.abs(diff)} to the history.`, `Set to ${target}`);
+    if (!ok) return;
+    data.events.push({ id: uid(), type: 'adjust', kidId: k.id, amount: diff, label: `Set to ${target}`, emoji: '⚖️', at: nowIso() });
+    if (isUnlocked()) extendUnlock();
+    await commit();
+    render();
+    toast(`⚖️ ${k.name} now has ${target} stickers`);
   },
   'set-style': async ({ kid, style }) => {
     const k = kidById(kid);
@@ -1142,6 +1163,7 @@ function historyView(kid) {
   for (const e of evs) {
     if (undone.has(e.id)) continue;
     if (e.type === 'earn') earned += e.amount;
+    else if (e.type === 'adjust') (e.amount >= 0 ? (earned += e.amount) : (spent -= e.amount));
     else { spent += e.amount; prizes++; }
   }
   const sel = selecting?.kidId === kid.id ? selecting.ids : null;
@@ -1177,7 +1199,7 @@ function historyView(kid) {
             <div class="ev-label">${e.type === 'redeem' ? 'Prize: ' : ''}${esc(e.label)}</div>
             <div class="ev-date">${fmtDate(e.at)}${u ? ' · undone' : ''}</div>
           </div>
-          <span class="ev-amt">${e.type === 'earn' ? '+' : '−'}${e.amount}</span>
+          <span class="ev-amt">${amountText(e)}</span>
         </li>`;
       }
       return `<li class="ev ${e.type}${u ? ' undone' : ''}">
@@ -1186,7 +1208,7 @@ function historyView(kid) {
           <div class="ev-label">${e.type === 'redeem' ? 'Prize: ' : ''}${esc(e.label)}</div>
           <div class="ev-date">${fmtDate(e.at)}${u ? ' · undone' : ''}</div>
         </div>
-        <span class="ev-amt">${e.type === 'earn' ? '+' : '−'}${e.amount}</span>
+        <span class="ev-amt">${amountText(e)}</span>
         ${u ? '' : `<button class="btn ghost small" data-action="undo" data-event="${esc(e.id)}">Undo</button>`}
       </li>`;
   }
@@ -1311,6 +1333,13 @@ function kidSettings(kid) {
     }
     <div class="items">${prizes || '<p class="hint">No prizes yet.</p>'}</div>
     <button class="btn ghost small" data-action="add-item" ${k} data-list="prizes">＋ Add prize</button>
+    <h3>Sticker count</h3>
+    <div class="row start set-count">
+      <span>${esc(kid.name)} has <b>${Math.max(balance(data, kid.id), 0)}</b>. Set it to</span>
+      <input class="field" type="number" inputmode="numeric" min="0" max="999" id="count-${esc(kid.id)}" aria-label="New sticker count for ${esc(kid.name)}">
+      <button class="btn small" data-action="set-count" ${k}>Set</button>
+    </div>
+    <p class="hint">Fixes the total in one step (for example after joke stickers). It shows in History as one entry you can undo.</p>
     <div class="danger-zone"><button class="btn danger small" data-action="del-kid" ${k}>Remove ${esc(kid.name)}</button></div>
   </section>`;
 }
