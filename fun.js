@@ -17,6 +17,7 @@
 
 import { togetherGames } from './together.js';
 import { tankGame } from './tank.js';
+import { dressUpGame } from './dressup.js';
 
 const ROUND = 5; // questions per game
 const PRESENCE_MS = 25000; // a sibling counts as "here" if seen this recently
@@ -219,6 +220,8 @@ export function createFun(ctx) {
       kid.name,
       `<div class="fun-tiles big">
         ${tile(kidHref(kid, 'game/tank'), '🐠', 'My fish tank')}
+        ${tile(kidHref(kid, 'game/dressup'), '👗', 'Dress up')}
+        ${tile(kidHref(kid, 'game/fishrace'), '🏁', 'Fish race')}
         ${tile(kidHref(kid, 'brush'), '🪥', 'Brush teeth')}
         <button class="fun-tile" data-action="play-start" data-kid="${esc(kid.id)}"><span class="fun-emoji">🎈</span><span>Pretend stickers</span></button>
         ${canTogether(kid) ? tile(kidHref(kid, 'together'), '🤝', 'Play together') : ''}
@@ -406,6 +409,8 @@ export function createFun(ctx) {
     spot: { name: 'Find the match', emoji: '👀', run: (kid) => TOGETHER.soloSpot(kid) },
     race: { name: 'Jar race', emoji: '⏱️', run: (kid) => TOGETHER.soloFill(kid) },
     tank: { name: 'My fish tank', emoji: '🐠', run: (kid) => TANK(kid) },
+    dressup: { name: 'Dress up', emoji: '👗', run: (kid) => DRESSUP(kid) },
+    fishrace: { name: 'Fish race', emoji: '🏁', run: (kid) => TOGETHER.soloRace(kid) },
     ispy: { name: 'I Spy', emoji: '🔍', run: (kid) => TOGETHER.soloIspy(kid) },
     fishhunt: { name: 'Find the fish', emoji: '🐠', run: (kid) => TOGETHER.soloFishHunt(kid) },
     tower: { name: 'Build a tower', emoji: '🧱', run: (kid) => TOGETHER.soloTower(kid) },
@@ -837,6 +842,7 @@ export function createFun(ctx) {
         <a class="fun-tile" href="${kidHref(kid, 'together/tower')}"><span class="fun-emoji">🧱</span><span>Build a tower</span></a>
         <a class="fun-tile" href="${kidHref(kid, 'together/simon')}"><span class="fun-emoji">🚦</span><span>Simon says</span></a>
         <a class="fun-tile" href="${kidHref(kid, 'together/ispy')}"><span class="fun-emoji">🔍</span><span>I spy</span></a>
+        <a class="fun-tile" href="${kidHref(kid, 'together/race')}"><span class="fun-emoji">🏁</span><span>Fish race</span></a>
       </div>
       <h2 class="fun-h">💌 Send a sticker</h2>
       <div class="send-grid">${SEND.map((e) => `<button class="send-btn" data-send="${e}">${e}</button>`).join('')}</div>`
@@ -891,6 +897,8 @@ export function createFun(ctx) {
     kids: () => ctx.data().kids,
     soloShell: (kid, title, body) => shell(kid, title, kidHref(kid, 'play'), 'Play', body),
   });
+
+  const DRESSUP = dressUpGame({ app, esc, say, chime, celebrate, listen, soloShell: (kid, title, body) => shell(kid, title, kidHref(kid, 'play'), 'Play', body) });
 
   const TOGETHER = togetherGames({
     app,

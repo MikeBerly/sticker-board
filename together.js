@@ -12,6 +12,7 @@
 
 import { moreGames } from './together2.js';
 import { ispyGames } from './ispy.js';
+import { raceGames } from './race.js';
 
 const PICS = [
   '🐶', '🐱', '🦊', '🐸', '🐵', '🦁', '🐯', '🐷', '🐰', '🐻', '🐼', '🦄', '🐙', '🦋', '🐞', '🐢',
@@ -857,7 +858,8 @@ export function togetherGames(k) {
 
   return {
     ...moreGames(k, { frame, partnerOf, soloLive }),
-    ...ispyGames(k, { frame, partnerOf, soloLive }), // I spy (together), I Spy list and Find the fish (alone) // Tic-tac-toe, Copy my picture, Hide and seek, Hot potato, Build a tower, Simon says
+    ...ispyGames(k, { frame, partnerOf, soloLive }),
+    ...raceGames(k, { frame, partnerOf, soloLive }), // Fish race (together) and against the robot fish (alone) // I spy (together), I Spy list and Find the fish (alone) // Tic-tac-toe, Copy my picture, Hide and seek, Hot potato, Build a tower, Simon says
     memory,
     spot,
     pong,
