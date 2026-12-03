@@ -237,7 +237,19 @@ export function dressUpGame(k) {
         })
         .join('');
     };
+    // Redraw, keeping the page and the options list scrolled where they were (except when changing tab).
+    let drawnTab = null;
     function draw() {
+      const pane = app.querySelector('.dress-options');
+      const paneTop = drawnTab === tab ? pane?.scrollTop || 0 : 0;
+      const pageY = window.scrollY;
+      paint();
+      drawnTab = look ? tab : null;
+      const after = app.querySelector('.dress-options');
+      if (after) after.scrollTop = paneTop;
+      window.scrollTo(0, pageY);
+    }
+    function paint() {
       if (!look) {
         app.innerHTML = k.soloShell(kid, '👗 Dress up', `<div class="dress-start">
           <div class="fun-tiles big">
@@ -303,7 +315,13 @@ export function dressUpGame(k) {
         if (set.dataset.say) say(set.dataset.say);
         chime([600 + Math.random() * 300]);
         remember();
-        return draw();
+        // Update just the picture and this row's highlight, so the list stays where it was scrolled.
+        const preview = app.querySelector('.dress-preview');
+        if (preview) preview.innerHTML = personSVG(look);
+        set.closest('.opt-row')?.querySelectorAll('[data-set]').forEach((b) => {
+          b.classList.toggle('on', f === 'acc' ? look.acc.includes(b.dataset.val) : String(look[f]) === b.dataset.val);
+        });
+        return;
       }
       if (e.target.closest('[data-surprise]')) {
         look = surprise();
