@@ -14,7 +14,7 @@
  */
 
 const ROBOT = { id: 'robot', name: 'Robot', avatar: '🤖', color: '#94a3b8' };
-const COLORS = ['#ef4444', '#f59e0b', '#22c55e', '#3b82f6', '#a855f7'];
+const COLORS = ['#ef4444', '#f97316', '#22c55e', '#3b82f6', '#a855f7', '#facc15'];
 const ANIMALS = ['🐰', '🦊', '🐶', '🐱', '🐼', '🐸', '🦄', '🐵', '🐯', '🐨'];
 const BUSHES = ['🌳', '🌲', '🌿', '🌳'];
 const PADS = [
