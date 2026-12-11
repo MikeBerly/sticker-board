@@ -5,23 +5,51 @@
  */
 
 /* ---------- tracks: pieces are [x, y, width, length]; +y is forward ---------- */
-const TRACKS = [
-  { name: 'Sunny Path', em: '🌼', about: 'Wide and easy', top: '#7fd85a', top2: '#93e46d', side: '#4e9e37', tint: '#e6f8d9',
+export const TRACKS = [
+  { id: 'sunny', name: 'Sunny Path', em: '🌼', about: 'Wide and easy', top: '#7fd85a', top2: '#93e46d', side: '#4e9e37', tint: '#e6f8d9',
     pieces: [[-3,0,6,12],[-2.5,12,5,18],[-2.5,30,13,6],[4.5,36,6,20],[-6,56,16.5,6],[-6,62,6,18],[-8,80,10,11]],
     movers: [], boosts: [],
     stars: [[0,8],[0,22],[4,33],[7.5,44],[7.5,52],[2,59],[-3,68],[-3,76]],
     checks: [[0,2.5],[7.5,38],[-3,64]], finish: 85 },
-  { name: 'Zigzag Bridges', em: '🌉', about: 'Skinny bridges and a speed pad', top: '#5ab8f5', top2: '#73c6fa', side: '#2f7fb8', tint: '#dcefff',
+  { id: 'garden', name: 'Garden Wiggle', em: '🌷', about: 'Lots of easy turns', top: '#ff9ec4', top2: '#ffb3d1', side: '#d46b98', tint: '#ffe4ef',
+    pieces: [[-3,0,6,10],[-2,10,4,10],[-2,20,12,4],[6,24,4,12],[-8,36,18,4],[-8,40,4,12],[-8,52,14,4],[2,56,4,12],[-4,68,12,10]],
+    movers: [], boosts: [],
+    stars: [[0,15],[4,22],[8,30],[1,38],[-6,46],[-1,54],[4,61],[4,65]],
+    checks: [[0,2.5],[8,26],[-6,42],[4,58]], finish: 73 },
+  { id: 'zigzag', name: 'Zigzag Bridges', em: '🌉', about: 'Skinny bridges and a speed pad', top: '#5ab8f5', top2: '#73c6fa', side: '#2f7fb8', tint: '#dcefff',
     pieces: [[-3,0,6,10],[-1.25,10,2.5,12],[-4,22,8,6],[1.5,28,2.5,10],[-2,38,8,5],[-1.5,43,2.5,10],[-6,53,8,5],[-5,58,3,16],[-8,74,10,11]],
     movers: [], boosts: [[-5,61,3,3]],
     stars: [[0,15],[2.75,33],[2,40.5],[-0.25,48],[-3.5,67],[-3.5,71]],
     checks: [[0,2.5],[0,25],[4.5,40.5],[-2,55.5]], finish: 79 },
-  { name: 'Moving Islands', em: '🏝️', about: 'Wait for the islands to line up', top: '#b48cf2', top2: '#c4a2f7', side: '#7a55bd', tint: '#efe5ff',
+  { id: 'speedy', name: 'Speedy Slide', em: '🚀', about: 'Three speed pads. Zoom!', top: '#4fd1c5', top2: '#6ee0d5', side: '#2a9d93', tint: '#d9f7f4',
+    pieces: [[-3,0,6,10],[-2,10,4,30],[-2,40,10,6],[4,46,4,20],[-6,66,14,6],[-6,72,4,14],[-9,86,10,10]],
+    movers: [], boosts: [[-2,14,4,3],[4,50,4,3],[-6,74,4,3]],
+    stars: [[0,8],[0,26],[0,34],[3,43],[6,58],[1,69],[-4,80],[-4,84]],
+    checks: [[0,2.5],[6,48],[-4,70]], finish: 91 },
+  { id: 'islands', name: 'Moving Islands', em: '🏝️', about: 'Wait for the islands to line up', top: '#b48cf2', top2: '#c4a2f7', side: '#7a55bd', tint: '#efe5ff',
     pieces: [[-3,0,6,10],[-1.5,10,3,10],[-3,26,6,6],[-1.2,32,2.4,10],[-4,42,8,5],[-1.5,53,3,8],[-5,69,10,11]],
     movers: [{ r: [-2,20,4,6], ax: 3.5, ay: 0, p: 7, ph: 0 }, { r: [-2,47,4,6], ax: 4, ay: 0, p: 8, ph: 1.5 }, { r: [-2,62,4,6], ax: 0, ay: 2.5, p: 6, ph: -1.2 }],
     boosts: [],
     stars: [[0,15],[0,30],[0,37],[2.5,44.5],[0,59],[0,66]],
     checks: [[0,2.5],[0,28],[0,44.5],[0,56]], finish: 74 },
+  { id: 'tightrope', name: 'Tightrope', em: '🎪', about: 'Super skinny. Go slow!', top: '#ff6b6b', top2: '#ff8787', side: '#c44545', tint: '#ffe3e3',
+    pieces: [[-3,0,6,8],[-0.9,8,1.8,12],[-3,20,6,4],[-0.9,24,1.8,8],[-0.9,32,6,1.8],[3.3,33.8,1.8,10],[-1,43.8,8,4],[-0.9,47.8,1.8,12],[-4,59.8,8,10]],
+    movers: [], boosts: [],
+    stars: [[0,14],[0,28],[2.5,32.9],[4.2,39],[0,53],[0,57]],
+    checks: [[0,2.5],[0,22],[3,45.8]], finish: 64.8 },
+  { id: 'busy', name: 'Busy Islands', em: '⛵', about: 'Moving islands and a long boat', top: '#7f8cff', top2: '#98a3ff', side: '#4b56c9', tint: '#e3e6ff',
+    pieces: [[-3,0,6,10],[-3,16,6,6],[-3,32,6,6],[-1.5,47,3,8],[-5,61,10,10]],
+    movers: [{ r: [-2,10,4,6], ax: 3, ay: 0, p: 7, ph: 0 }, { r: [-2,22,4,10], ax: 3.5, ay: 0, p: 7, ph: 2 },
+      { r: [-2,39,4,7], ax: 0, ay: 2, p: 6, ph: 0 }, { r: [-2,55,4,6], ax: 4, ay: 0, p: 8, ph: 1 }],
+    boosts: [],
+    stars: [[0,13],[0,19],[0,29.5],[0,35],[0,44],[0,51],[0,58]],
+    checks: [[0,2.5],[0,19],[0,35],[0,51]], finish: 66 },
+  { id: 'adventure', name: 'Big Adventure', em: '🏔️', about: 'A bit of everything', top: '#ffb03b', top2: '#ffc263', side: '#c97d14', tint: '#fff0d6', pad: '#ff4f6d',
+    pieces: [[-3,0,6,10],[-1.5,10,3,10],[-1.5,20,12,4],[7.5,24,3,10],[-4,34,14.5,5],[-4,45,4,6],[-2.8,51,2.4,10],[-6,61,12,5],[2,66,3,10],[-3,76,10,10]],
+    movers: [{ r: [-4,39,4,6], ax: 3, ay: 0, p: 7, ph: 0 }],
+    boosts: [[7.5,25,3,2.5]],
+    stars: [[0,15],[5,22],[9,30],[3,36.5],[-2,42],[-1.6,56],[-2,63.5],[3.5,70]],
+    checks: [[0,2.5],[9,22.5],[-2,36.5],[-2,48],[3.5,64]], finish: 81 },
 ];
 const BALLS = ['#ff6b4a', '#ff5fa2', '#ffc93c', '#3fa7ff', '#8a5cff', '#2ec27e'];
 
@@ -48,6 +76,8 @@ export function rollGame(k) {
     };
     const saved = load(); // { best: {trackIndex: seconds}, ball }
     saved.best = saved.best || {};
+    const OLD_ORDER = ['sunny', 'zigzag', 'islands']; // best times were saved by position before there were more tracks
+    for (const [i, id] of OLD_ORDER.entries()) if (saved.best[i] != null) { saved.best[id] ??= saved.best[i]; delete saved.best[i]; }
     const keep = () => {
       try {
         localStorage.setItem(KEY, JSON.stringify(saved));
@@ -220,7 +250,7 @@ export function rollGame(k) {
       input.id = null;
       input.x = input.y = 0;
       updateHud();
-      if (i === 0 && !saved.best[0]) say('Put your finger down and slide it the way you want to roll!');
+      if (i === 0 && !saved.best.sunny) say('Put your finger down and slide it the way you want to roll!');
       else say(trk.name);
     }
     function spawn(fresh) {
@@ -443,7 +473,7 @@ export function rollGame(k) {
         poly(flat(x1 - 0.12, y0, x1, y1, 0.005), '#ffffff66');
       }
       for (const b of trk.boosts) {
-        poly(flat(b[0], b[1], b[0] + b[2], b[1] + b[3], 0.01), '#ff8a3d');
+        poly(flat(b[0], b[1], b[0] + b[2], b[1] + b[3], 0.01), trk.pad || '#ff8a3d');
         const cx = b[0] + b[2] / 2;
         for (let j = 0; j < 3; j++) {
           const y = b[1] + 0.3 + j * 0.9 + ((clock * 2) % 0.9);
@@ -547,7 +577,7 @@ export function rollGame(k) {
         (t, i) => `<button class="roll-track" data-t="${i}">
           <span class="roll-em" style="background:${t.tint}">${t.em}</span>
           <span><b>${t.name}</b><small>${t.about}</small></span>
-          <span class="roll-best">${saved.best[i] ? '🏆 ' + fmt(saved.best[i]) : ''}</span></button>`
+          <span class="roll-best">${saved.best[t.id] ? '🏆 ' + fmt(saved.best[t.id]) : ''}</span></button>`
       ).join('');
     }
     $('balls').addEventListener('click', (e) => {
@@ -582,15 +612,15 @@ export function rollGame(k) {
       input.id = null;
       input.x = input.y = 0;
       const n = got.filter(Boolean).length;
-      const isBest = !saved.best[ti] || runTime < saved.best[ti];
-      if (isBest) { saved.best[ti] = Math.round(runTime * 10) / 10; keep(); }
+      const isBest = !saved.best[trk.id] || runTime < saved.best[trk.id];
+      if (isBest) { saved.best[trk.id] = Math.round(runTime * 10) / 10; keep(); }
       sfx.win();
       const cols = ['#ff6b4a', '#ffd23f', '#3fa7ff', '#2ec27e', '#ff5fa2', '#8a5cff'];
       for (let i = 0; i < 120; i++)
         confetti.push({ x: Math.random() * W, y: -20 - Math.random() * H * 0.5, vx: (Math.random() - 0.5) * 80, vy: 120 + Math.random() * 160, a: Math.random() * 6, va: (Math.random() - 0.5) * 8, col: cols[i % 6] });
       $('winTime').textContent = '⏱ ' + fmt(runTime);
       $('winStars').textContent = `⭐ ${n} of ${got.length} stars`;
-      $('winBest').innerHTML = isBest ? '<span class="roll-newbest">🏆 New best time!</span>' : `<span class="roll-sub">Best: ${fmt(saved.best[ti])}</span>`;
+      $('winBest').innerHTML = isBest ? '<span class="roll-newbest">🏆 New best time!</span>' : `<span class="roll-sub">Best: ${fmt(saved.best[trk.id])}</span>`;
       $('next').textContent = ti === TRACKS.length - 1 ? 'First track ➜' : 'Next track ➜';
       say(isBest ? 'You made it! New best time!' : 'You made it!');
       setTimeout(() => { if (state === 'won' && root.isConnected) { show(hud, false); show($('winScreen'), true); } }, 1100);

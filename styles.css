@@ -884,3 +884,4 @@ input[type='color'] { width: 64px; height: 48px; border: 2px solid var(--line); 
 .roll-starsline { font-size: 28px; font-weight: 800; margin: 6px 0 2px; }
 .roll-newbest { display: inline-block; background: #ffd23f; color: #3b2a00; border-radius: 999px; padding: 2px 14px; font-weight: 800; margin-top: 6px; }
 @media (prefers-reduced-motion: reduce) { .roll-hint { transition: none; } }
+@media (min-width: 640px) { .roll-panel { width: min(760px, 100%); } .roll-tracks { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
