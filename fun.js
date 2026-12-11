@@ -18,6 +18,7 @@
 import { togetherGames } from './together.js';
 import { tankGame } from './tank.js';
 import { dressUpGame } from './dressup.js';
+import { rollGame } from './roll.js';
 
 const ROUND = 5; // questions per game
 const PRESENCE_MS = 25000; // a sibling counts as "here" if seen this recently
@@ -222,6 +223,7 @@ export function createFun(ctx) {
         ${tile(kidHref(kid, 'game/tank'), '🐠', 'My fish tank')}
         ${tile(kidHref(kid, 'game/dressup'), '👗', 'Dress up')}
         ${tile(kidHref(kid, 'game/fishrace'), '🏁', 'Fish race')}
+        ${tile(kidHref(kid, 'game/roll'), '🟠', 'Roll Along')}
         ${tile(kidHref(kid, 'brush'), '🪥', 'Brush teeth')}
         <button class="fun-tile" data-action="play-start" data-kid="${esc(kid.id)}"><span class="fun-emoji">🎈</span><span>Pretend stickers</span></button>
         ${canTogether(kid) ? tile(kidHref(kid, 'together'), '🤝', 'Play together') : ''}
@@ -411,6 +413,7 @@ export function createFun(ctx) {
     tank: { name: 'My fish tank', emoji: '🐠', run: (kid) => TANK(kid) },
     dressup: { name: 'Dress up', emoji: '👗', run: (kid) => DRESSUP(kid) },
     fishrace: { name: 'Fish race', emoji: '🏁', run: (kid) => TOGETHER.soloRace(kid) },
+    roll: { name: 'Roll Along', emoji: '🟠', run: (kid) => ROLL(kid) },
     ispy: { name: 'I Spy', emoji: '🔍', run: (kid) => TOGETHER.soloIspy(kid) },
     fishhunt: { name: 'Find the fish', emoji: '🐠', run: (kid) => TOGETHER.soloFishHunt(kid) },
     tower: { name: 'Build a tower', emoji: '🧱', run: (kid) => TOGETHER.soloTower(kid) },
@@ -895,6 +898,15 @@ export function createFun(ctx) {
     every,
     onCleanup: (fn) => cur?.cleanup.push(fn),
     kids: () => ctx.data().kids,
+    soloShell: (kid, title, body) => shell(kid, title, kidHref(kid, 'play'), 'Play', body),
+  });
+
+  // Roll Along: roll a ball along a sky track without falling off (roll.js).
+  const ROLL = rollGame({
+    app,
+    say,
+    onCleanup: (fn) => cur?.cleanup.push(fn),
+    playHref: (kid) => kidHref(kid, 'play'),
     soloShell: (kid, title, body) => shell(kid, title, kidHref(kid, 'play'), 'Play', body),
   });
 

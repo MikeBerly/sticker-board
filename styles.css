@@ -852,3 +852,35 @@ input[type='color'] { width: 64px; height: 48px; border: 2px solid var(--line); 
 .podium-spot.first .podium-block { height: 150px; background: linear-gradient(#fde047, #eab308); }
 .podium-spot.second .podium-block { height: 100px; background: linear-gradient(#e5e7eb, #9ca3af); }
 .medal { font-size: 64px; animation: boing 1.2s ease-in-out infinite; }
+
+/* ---------- Roll Along (roll.js): full-screen game ---------- */
+.roll { position: fixed; inset: 0; z-index: 100; background: #8fd3ff; color: #1d2142; overflow: hidden; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+.roll-canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; }
+.roll .hidden { display: none !important; }
+.roll-hud { position: absolute; top: calc(env(safe-area-inset-top) + 12px); left: calc(env(safe-area-inset-left) + 14px); right: calc(env(safe-area-inset-right) + 14px); display: flex; gap: 10px; align-items: center; pointer-events: none; }
+.roll-pill { background: #fffffff2; border-radius: 999px; padding: 6px 16px; font-weight: 800; font-size: 22px; box-shadow: 0 3px 10px #0003; white-space: nowrap; }
+.roll-grow { flex: 1; }
+.roll-round { pointer-events: auto; border: 0; width: 52px; height: 52px; border-radius: 50%; background: #fffffff2; color: #1d2142; font-size: 26px; font-weight: 800; box-shadow: 0 3px 10px #0003; display: grid; place-items: center; text-decoration: none; flex: none; }
+.roll-hint { position: absolute; left: 50%; bottom: calc(env(safe-area-inset-bottom) + 28px); transform: translateX(-50%); background: #fffffff2; border-radius: 999px; padding: 10px 22px; font-weight: 800; font-size: 20px; box-shadow: 0 3px 10px #0003; pointer-events: none; transition: opacity .4s; text-align: center; width: max-content; max-width: calc(100% - 32px); }
+.roll-screen { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; padding: calc(env(safe-area-inset-top) + 16px) 16px calc(env(safe-area-inset-bottom) + 16px); background: #10183a55; }
+.roll-panel { position: relative; background: #fffffff2; border-radius: 30px; padding: 22px 22px 24px; width: min(600px, 100%); max-height: 100%; overflow: auto; text-align: center; box-shadow: 0 12px 40px #0005; }
+.roll-panel h2 { font-size: 40px; line-height: 1.05; margin: 2px 0 6px; }
+.roll-back { position: absolute; top: 14px; left: 14px; background: #e3e7f5; box-shadow: none; }
+.roll-sub { color: #56608a; margin: 0 0 14px; font-weight: 600; }
+.roll-label { font-weight: 800; margin: 6px 0 8px; color: #56608a; }
+.roll-balls { display: flex; justify-content: center; gap: 12px; flex-wrap: wrap; margin-bottom: 18px; }
+.roll-balls button { width: 52px; height: 52px; border-radius: 50%; border: 4px solid transparent; box-shadow: inset -6px -8px 0 #0002, 0 2px 6px #0003; }
+.roll-balls button[aria-pressed=true] { border-color: #1d2142; transform: scale(1.12); }
+.roll-tracks { display: grid; gap: 12px; }
+.roll-track { display: grid; grid-template-columns: 64px minmax(0, 1fr) auto; align-items: center; gap: 12px; text-align: left; border: 0; border-radius: 22px; padding: 12px 16px; background: #e3e7f5; color: #1d2142; box-shadow: 0 4px 0 #0002; font: inherit; }
+.roll-em { width: 64px; height: 64px; border-radius: 18px; display: grid; place-items: center; font-size: 34px; }
+.roll-track b { font-size: 22px; display: block; line-height: 1.1; }
+.roll-track small { color: #56608a; font-weight: 600; font-size: 15px; }
+.roll-best { font-weight: 800; font-size: 16px; text-align: right; color: #56608a; }
+.roll-big { border: 0; border-radius: 20px; padding: 12px 24px; font: inherit; font-weight: 800; font-size: 22px; background: #ff6b4a; color: #fff; box-shadow: 0 4px 0 #0003; min-height: 56px; }
+.roll-big.ghost { background: #e3e7f5; color: #1d2142; }
+.roll-row { display: flex; gap: 10px; justify-content: center; flex-wrap: wrap; margin-top: 16px; }
+.roll-result { font-size: 52px; font-weight: 800; line-height: 1; margin: 6px 0; }
+.roll-starsline { font-size: 28px; font-weight: 800; margin: 6px 0 2px; }
+.roll-newbest { display: inline-block; background: #ffd23f; color: #3b2a00; border-radius: 999px; padding: 2px 14px; font-weight: 800; margin-top: 6px; }
+@media (prefers-reduced-motion: reduce) { .roll-hint { transition: none; } }
