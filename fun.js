@@ -1,8 +1,9 @@
 /*
  * fun.js — the toothbrush timer, and stickers sent from the other iPad.
  *
- * The games moved to their own app, the Game Room (a separate GitHub repo, game-room). Both apps share
- * the family's sign-in and its small "live" records, so a sticker sent from the Game Room still pops up here.
+ * The games moved to their own app, the Game Room (a separate GitHub repo, game-room), which keeps its
+ * records in its own Game Club. The brushing race still uses the family's records. (The sticker pop-up
+ * below listens there too; since the Game Room moved to its club, only older copies of it send there.)
  *
  * Nothing here changes stickers. The one exception is the toothbrush timer's "Get my sticker" button,
  * which asks a grown-up first and then awards the kid's brushing job as usual.
