@@ -19,6 +19,8 @@ import { togetherGames } from './together.js';
 import { tankGame } from './tank.js';
 import { dressUpGame } from './dressup.js';
 import { rollGame } from './roll.js';
+import { hopGame } from './hop.js';
+import { device } from './store.js';
 
 const ROUND = 5; // questions per game
 const PRESENCE_MS = 25000; // a sibling counts as "here" if seen this recently
@@ -224,6 +226,7 @@ export function createFun(ctx) {
         ${tile(kidHref(kid, 'game/dressup'), '👗', 'Dress up')}
         ${tile(kidHref(kid, 'game/fishrace'), '🏁', 'Fish race')}
         ${tile(kidHref(kid, 'game/roll'), '🟠', 'Roll Along')}
+        ${tile(kidHref(kid, 'game/fruithop'), '🍎', 'Fruit Hop')}
         ${tile(kidHref(kid, 'brush'), '🪥', 'Brush teeth')}
         <button class="fun-tile" data-action="play-start" data-kid="${esc(kid.id)}"><span class="fun-emoji">🎈</span><span>Pretend stickers</span></button>
         ${canTogether(kid) ? tile(kidHref(kid, 'together'), '🤝', 'Play together') : ''}
@@ -414,6 +417,7 @@ export function createFun(ctx) {
     dressup: { name: 'Dress up', emoji: '👗', run: (kid) => DRESSUP(kid) },
     fishrace: { name: 'Fish race', emoji: '🏁', run: (kid) => TOGETHER.soloRace(kid) },
     roll: { name: 'Roll Along', emoji: '🟠', run: (kid) => ROLL(kid) },
+    fruithop: { name: 'Fruit Hop', emoji: '🍎', run: (kid) => HOP(kid) },
     ispy: { name: 'I Spy', emoji: '🔍', run: (kid) => TOGETHER.soloIspy(kid) },
     fishhunt: { name: 'Find the fish', emoji: '🐠', run: (kid) => TOGETHER.soloFishHunt(kid) },
     tower: { name: 'Build a tower', emoji: '🧱', run: (kid) => TOGETHER.soloTower(kid) },
@@ -908,6 +912,19 @@ export function createFun(ctx) {
     esc,
     live,
     others,
+    onCleanup: (fn) => cur?.cleanup.push(fn),
+    playHref: (kid) => kidHref(kid, 'play'),
+    soloShell: (kid, title, body) => shell(kid, title, kidHref(kid, 'play'), 'Play', body),
+  });
+
+  // Fruit Hop: a runner who jumps over fruit (hop.js).
+  const HOP = hopGame({
+    app,
+    say,
+    esc,
+    live,
+    others,
+    device,
     onCleanup: (fn) => cur?.cleanup.push(fn),
     playHref: (kid) => kidHref(kid, 'play'),
     soloShell: (kid, title, body) => shell(kid, title, kidHref(kid, 'play'), 'Play', body),

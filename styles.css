@@ -918,5 +918,28 @@ input[type='color'] { width: 64px; height: 48px; border: 2px solid var(--line); 
 .roll-sibs { display: block; color: #3a6b2a !important; font-weight: 800 !important; margin-top: 2px; }
 .roll-note { margin-top: 10px; font-size: 14px; }
 .roll-points span { color: #8a6d1a; font-weight: 700; font-size: 14px; }
+/* ---------- Fruit Hop (hop.js): reuses the Roll Along screens ---------- */
+.hop { background: #7cc8ff; }
+.hop-hearts { letter-spacing: 1px; }
+.hop-thumb { width: 52px; height: 52px; display: block; flex: none; }
+.roll-mine .hop-thumb { width: 48px; height: 48px; }
+.hop-bests { display: flex; flex-direction: column; gap: 2px; align-items: center; margin-top: 12px; font-weight: 700; color: #56608a; }
+.hop-bests b { color: #1d2142; }
+.hop-sib { color: #3a6b2a; font-weight: 800; }
+.hop-runners { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px; margin: 4px 0 14px; }
+.hop-runner { border: 4px solid transparent; border-radius: 20px; background: #e3e7f5; padding: 6px 4px 8px; font: inherit; color: #1d2142; display: flex; flex-direction: column; align-items: center; gap: 2px; box-shadow: 0 3px 0 #0002; }
+.hop-runner .hop-thumb { width: 64px; height: 64px; }
+.hop-runner b { font-size: 14px; line-height: 1.1; }
+.hop-runner small { font-size: 11px; color: #56608a; font-weight: 700; line-height: 1.1; }
+.hop-runner[aria-pressed=true] { border-color: #1d2142; background: #fff4c7; }
+.hop-runner.locked { background: #dfe3ef; }
+.hop-locked-thumb { position: relative; display: block; }
+.hop-locked-thumb canvas { filter: brightness(0) opacity(.28); }
+.hop-locked-thumb i { position: absolute; inset: 0; display: grid; place-items: center; font-style: normal; font-size: 24px; }
+.hop-faded { filter: grayscale(1); opacity: .4; font-size: 20px; line-height: 1; }
+.hop .roll-level:disabled { opacity: .45; }
+.hop-rec { background: #e5302b !important; animation: hop-pulse .7s ease-in-out infinite alternate; }
+@keyframes hop-pulse { to { transform: scale(1.06); } }
+@media (max-width: 560px) { .hop-runners { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
 @media (prefers-reduced-motion: reduce) { .roll-hint { transition: none; } }
 @media (min-width: 640px) { .roll-panel { width: min(760px, 100%); } .roll-tracks { grid-template-columns: repeat(2, minmax(0, 1fr)); } }

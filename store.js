@@ -15,6 +15,10 @@
  *   live.update(name, fields)     -> Promise           deep-merges fields into the record
  *   live.reset(name, record)      -> Promise           replaces the record
  *
+ * Small saves that stay on this device (game progress, picks), not part of the board:
+ *   device.get(name) -> value or null
+ *   device.set(name, value) -> true if it was saved (false when the device is full)
+ *
  * Which store is used:
  *   - firebase-config.js has no config  -> saves on this device only (createLocalStore)
  *   - firebase-config.js has a config   -> syncs through Firebase (createFirebaseStore),
@@ -95,6 +99,24 @@ export function createLocalStore(key = KEY) {
     },
   };
 }
+
+export const device = {
+  get(name) {
+    try {
+      return JSON.parse(localStorage.getItem('stickerBoard.' + name) || 'null');
+    } catch {
+      return null;
+    }
+  },
+  set(name, value) {
+    try {
+      localStorage.setItem('stickerBoard.' + name, JSON.stringify(value));
+      return true;
+    } catch {
+      return false;
+    }
+  },
+};
 
 async function pickStore() {
   const local = createLocalStore();
