@@ -1,6 +1,7 @@
 // Offline support. With internet, the app always loads its newest files (so updates show up on the
 // next launch); the saved copy is used only when offline or when the network is very slow.
-// Bump CACHE when the list of FILES changes.
+// Bump CACHE when the list of FILES changes. Only this app's own old copies are cleared: the Sticker Board
+// and the Game Room share one web address, so they share one set of saved copies.
 const CACHE = 'sticker-board-v39';
 const FILES = [
   './', './index.html', './styles.css', './app.js', './model.js', './store.js', './emoji.js', './ideas.js', './jars.js', './fish.js', './ispy.js', './tank.js', './dressup.js', './race.js', './roll.js', './roll-tracks.js', './hop.js', './fun.js', './together.js', './together2.js', './firebase-config.js', './firebase-store.js',
@@ -14,7 +15,7 @@ self.addEventListener('install', (e) => {
 });
 
 self.addEventListener('activate', (e) => {
-  e.waitUntil(caches.keys().then((keys) => Promise.all(keys.filter((k) => k !== CACHE).map((k) => caches.delete(k)))));
+  e.waitUntil(caches.keys().then((keys) => Promise.all(keys.filter((k) => k.startsWith('sticker-board-') && k !== CACHE).map((k) => caches.delete(k)))));
   self.clients.claim();
 });
 
