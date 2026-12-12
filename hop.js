@@ -1,6 +1,6 @@
 /*
  * hop.js — Fruit Hop: a side-on runner. The runner goes on their own; tap to jump over the fruit
- * (tap again in the air to jump higher), grab berries, and see how far you can go.
+ * (tap again in the air to jump higher), grab coins, and see how far you can go.
  * Three hearts a run: bumping into a fruit costs one (and the runner says "OW!").
  * Original characters (Pip, Captain Kiwi, Sprout, Bea, Rocky), a fruit basket to pick which
  * fruit show up, and a record-your-own "Ow!".
@@ -64,7 +64,7 @@ function spawn(run) {
   else ob = { k: 'still', x, w: 0.9, h: 0.9, f: [fr()] };
   run.obs.push(ob);
   const cx = x + ob.w / 2;
-  // berries: an arc over the fruit, or a row on the ground in a long gap
+  // coins: an arc over the fruit, or a row on the ground in a long gap
   if (kind !== 'tall' && kind !== 'roll' && rand(run) < 0.45)
     for (const [dx, y] of [[-1.1, 1.6], [0, 2.1], [1.1, 1.6]]) run.items.push({ k: 'berry', x: cx + dx, y });
   if (after > 7 && rand(run) < 0.5)
@@ -178,7 +178,7 @@ export function botPress(run) {
   return true;
 }
 
-/* ---------- things to unlock with berries ---------- */
+/* ---------- things to unlock with coins ---------- */
 export const FRUITS = [
   { em: '🍎', name: 'Apple' }, { em: '🍊', name: 'Orange' }, { em: '🍉', name: 'Watermelon' },
   { em: '🍍', name: 'Pineapple' }, { em: '🥥', name: 'Coconut' }, { em: '🍌', name: 'Banana' },
@@ -421,12 +421,14 @@ function drawThumb(cv, id) {
 }
 
 /* ---------- the game ---------- */
+const COIN = '<i class="hop-coin"></i>';
 export function hopGame(k) {
   const { app, say, onCleanup, soloShell, playHref, live, device, others = () => [], esc = (s) => String(s) } = k;
 
   return function hop(kid) {
     /* ---------- saved on this iPad (through store.js), backed up to Firebase ---------- */
     const KEY = `hop.${kid.id}`;
+    // (berries = coins: the name stayed so saved progress carries over)
     // { best: {easy, fast}, berries, far, runs, runner, basket: [emoji], ow: 'cartoon'|'mine', owData, mode, mute, picked }
     const saved = Object.assign({ best: {}, berries: 0, far: 0, runs: 0, runner: 'pip', ow: 'cartoon', owData: null, mode: 'easy', mute: false }, device.get(KEY) || {});
     if (saved.picked == null) saved.picked = saved.runs > 0;
@@ -496,7 +498,7 @@ export function hopGame(k) {
           <a class="roll-round" href="${playHref(kid)}" aria-label="Back to Play">‹</a>
           <div class="roll-pill" data-r="dist">📏 0 m</div>
           <div class="roll-pill hop-hearts" data-r="hearts"></div>
-          <div class="roll-pill" data-r="berries">🍓 0</div>
+          <div class="roll-pill" data-r="berries"><i class="hop-coin"></i> 0</div>
           <div class="roll-grow"></div>
           <button class="roll-round" data-r="mute" aria-label="Sound on or off">🔊</button>
           <button class="roll-round" data-r="menu" aria-label="Stop and go to the menu">☰</button>
@@ -629,7 +631,7 @@ export function hopGame(k) {
       jump: () => tone(330, 0.18, 'sine', 0.13, 660),
       double: () => tone(520, 0.2, 'triangle', 0.11, 1100),
       land: () => tone(130, 0.07, 'sine', 0.08, 90),
-      berry: () => { tone(1318, 0.08, 'triangle', 0.09); tone(1760, 0.12, 'triangle', 0.08, 0, 0.06); },
+      berry: () => { tone(988, 0.07, 'square', 0.05); tone(1319, 0.16, 'square', 0.05, 0, 0.07); },
       heart: () => [659, 880, 1047].forEach((f, i) => tone(f, 0.16, 'triangle', 0.11, 0, i * 0.08)),
       zone: () => [523, 659, 784, 1047, 1319].forEach((f, i) => tone(f, 0.2, 'triangle', 0.12, 0, i * 0.09)),
       best: () => [784, 988, 1319].forEach((f, i) => tone(f, 0.18, 'square', 0.05, 0, i * 0.08)),
@@ -758,7 +760,7 @@ export function hopGame(k) {
       if (e === 'jump') { sfx.jump(); jt = 0.14; }
       else if (e === 'double') { sfx.double(); jt = 0.14; burst(run.x, run.y, '#ffffff', 6, 3); }
       else if (e === 'land') { sfx.land(); lt = 0.12; burst(run.x - 0.2, 0.05, '#ffffffaa', 5, 2); }
-      else if (e === 'berry') { sfx.berry(); burst(o.x, o.y, '#ff4d6d', 6, 3); }
+      else if (e === 'berry') { sfx.berry(); burst(o.x, o.y, '#ffd23f', 8, 3); }
       else if (e === 'heart' || e === 'bonus') { sfx.heart(); burst(o.x, o.y, '#ff6fa5', 12, 4); }
       else if (e === 'hit') {
         ow(); splatSound(); hurtT = 0.9;
@@ -925,8 +927,18 @@ export function hopGame(k) {
         if (it.got) continue;
         const [sx, sy] = W2S(it.x, it.y + Math.sin(clock * 4 + it.x) * 0.08);
         if (sx < -40 || sx > W + 40) continue;
-        drawFruit(it.k === 'heart' ? '❤️' : '🍓', sx, sy, S * (it.k === 'heart' ? 0.7 : 0.5));
+        if (it.k === 'heart') drawFruit('❤️', sx, sy, S * 0.7);
+        else drawCoin(sx, sy, S * 0.24, clock * 3 + it.x);
       }
+    }
+    function drawCoin(x, y, r, a) {
+      const w = Math.max(0.15, Math.abs(Math.cos(a)));
+      ctx.save(); ctx.translate(x, y); ctx.scale(w, 1);
+      circ(ctx, 0, 0, r, '#c98a0b');
+      circ(ctx, -r * 0.06, -r * 0.04, r * 0.86, '#ffd23f');
+      circ(ctx, -r * 0.06, -r * 0.04, r * 0.58, '#f5b915');
+      ctx.fillStyle = '#fff6c4'; rr(ctx, -r * 0.16, -r * 0.42, r * 0.2, r * 0.76, r * 0.1); ctx.fill();
+      ctx.restore();
     }
     function drawPlayer() {
       const id = saved.runner;
@@ -984,7 +996,7 @@ export function hopGame(k) {
     function updateHud() {
       $('dist').textContent = `📏 ${Math.floor(run.x)} m`;
       $('hearts').textContent = hearts(run.hearts);
-      $('berries').textContent = `🍓 ${run.berries}`;
+      $('berries').innerHTML = `${COIN} ${run.berries}`;
       $('mute').textContent = saved.mute ? '🔇' : '🔊';
     }
     const runnerOf = (id) => RUNNERS.find((r) => r.id === id) || RUNNERS[0];
@@ -992,7 +1004,7 @@ export function hopGame(k) {
       return [...RUNNERS, ...FRUITS].filter((it) => it.need && saved.berries < it.need).sort((a, b) => a.need - b.need)[0];
     }
     function renderMenu() {
-      $('points').innerHTML = `🍓 <b>${saved.berries}</b> <span>berries</span> · 🗺️ <b>${zoneOf(saved.far).em}</b> <span>${esc(zoneOf(saved.far).name)}</span>`;
+      $('points').innerHTML = `${COIN} <b>${saved.berries}</b> <span>coins</span> · 🗺️ <b>${zoneOf(saved.far).em}</b> <span>${esc(zoneOf(saved.far).name)}</span>`;
       const r = runnerOf(saved.runner);
       $('mine').innerHTML = `<canvas class="hop-thumb"></canvas><span><b>🎨 ${esc(r.name)}</b><small>${saved.basket.join('')} · ${saved.ow === 'mine' ? '🎤 My Ow!' : 'Runners, fruit & Ow!'}</small></span>`;
       drawThumb($('mine').querySelector('canvas'), r.id);
@@ -1001,7 +1013,7 @@ export function hopGame(k) {
       const sib = Object.values(sibs).filter((s) => s.best?.[saved.mode]).map((s) => `${esc(s.name)} ${s.best[saved.mode]} m`);
       $('bests').innerHTML = (mine ? `<span>⭐ My best: <b>${mine} m</b></span>` : '<span>Run as far as you can!</span>') + (sib.length ? `<span class="hop-sib">🏁 ${sib.join(' · ')}</span>` : '');
       const nu = nextUnlock();
-      $('next').textContent = nu ? `Next: ${nu.em || '🎨'} ${nu.name} at 🍓 ${nu.need}` : 'You unlocked everything! 🎉';
+      $('next').innerHTML = nu ? `Next: ${nu.em || '🎨'} ${esc(nu.name)} at ${COIN} ${nu.need}` : 'You unlocked everything! 🎉';
     }
     function renderOw() {
       const el = $('ow');
@@ -1020,11 +1032,11 @@ export function hopGame(k) {
     function renderDress() {
       $('runners').innerHTML = RUNNERS.map((r) => isOpen(r)
         ? `<button class="hop-runner" aria-pressed="${saved.runner === r.id}" data-runner="${r.id}"><canvas class="hop-thumb"></canvas><b>${esc(r.name)}</b><small>${esc(r.about)}</small></button>`
-        : `<button class="hop-runner locked" data-lock="${r.id}"><span class="hop-locked-thumb"><canvas class="hop-thumb"></canvas><i>🔒</i></span><b>${esc(r.name)}</b><small>🍓 ${r.need}</small></button>`).join('');
+        : `<button class="hop-runner locked" data-lock="${r.id}"><span class="hop-locked-thumb"><canvas class="hop-thumb"></canvas><i>🔒</i></span><b>${esc(r.name)}</b><small>${COIN} ${r.need}</small></button>`).join('');
       root.querySelectorAll('[data-runner], [data-lock]').forEach((b) => drawThumb(b.querySelector('canvas'), b.dataset.runner || b.dataset.lock));
       $('fruits').innerHTML = FRUITS.map((f) => isOpen(f)
         ? `<button class="roll-opt" aria-label="${f.name}" aria-pressed="${saved.basket.includes(f.em)}" data-fruit="${f.em}">${f.em}</button>`
-        : `<button class="roll-opt locked" aria-label="${f.name}, locked" data-flock="${f.em}"><span class="hop-faded">${f.em}</span><small>🍓${f.need}</small></button>`).join('');
+        : `<button class="roll-opt locked" aria-label="${f.name}, locked" data-flock="${f.em}"><span class="hop-faded">${f.em}</span><small>${COIN}${f.need}</small></button>`).join('');
       renderOw();
     }
 
@@ -1049,7 +1061,7 @@ export function hopGame(k) {
       const rn = t.closest('[data-runner]');
       if (rn) { saved.runner = rn.dataset.runner; saved.picked = true; keep(); renderDress(); say(runnerOf(saved.runner).name); return; }
       const lock = t.closest('[data-lock]');
-      if (lock) { const r = runnerOf(lock.dataset.lock); say(`Get ${r.need - saved.berries} more berries to unlock ${r.name}!`); return; }
+      if (lock) { const r = runnerOf(lock.dataset.lock); say(`Get ${r.need - saved.berries} more coins to unlock ${r.name}!`); return; }
       const fr = t.closest('[data-fruit]');
       if (fr) {
         const em = fr.dataset.fruit, on = saved.basket.includes(em);
@@ -1059,7 +1071,7 @@ export function hopGame(k) {
         return;
       }
       const fl = t.closest('[data-flock]');
-      if (fl) { const f = FRUITS.find((x) => x.em === fl.dataset.flock); say(`Get ${f.need - saved.berries} more berries to unlock the ${f.name}!`); return; }
+      if (fl) { const f = FRUITS.find((x) => x.em === fl.dataset.flock); say(`Get ${f.need - saved.berries} more coins to unlock the ${f.name}!`); return; }
       const o = t.closest('[data-ow]');
       if (o && !o.disabled) { saved.ow = o.dataset.ow; saved.picked = true; keep(); renderOw(); if (saved.ow === 'mine') loadOw()?.then(() => ow(true)) ?? ow(true); else ow(true); return; }
       if (t.closest('[data-rec]')) { record(); return; }
@@ -1089,7 +1101,7 @@ export function hopGame(k) {
       keep(); backup();
       $('overDist').textContent = `📏 ${dist} m`;
       $('overBest').innerHTML = isBest && old ? '<span class="roll-newbest">🏆 New best!</span>' : old ? `<span class="roll-sub">⭐ My best: ${saved.best[mode]} m</span>` : '';
-      $('overBerries').textContent = `🍓 +${run.berries} berries`;
+      $('overBerries').innerHTML = `${COIN} +${run.berries} coins`;
       const sib = Object.values(sibs).filter((s) => s.best?.[mode]).map((s) => `🏁 ${esc(s.name)}: ${s.best[mode]} m`);
       $('overZone').innerHTML = `You reached ${zoneOf(run.zone).em} ${zoneOf(run.zone).name}` + (sib.length ? `<br>${sib.join(' · ')}` : '');
       $('overUnlock').innerHTML = unlocked.map((u) => `<div class="roll-unlock">🎁 New: ${u.em || '🎨'} ${esc(u.name)}!</div>`).join('');

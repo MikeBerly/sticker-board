@@ -921,6 +921,8 @@ input[type='color'] { width: 64px; height: 48px; border: 2px solid var(--line); 
 /* ---------- Fruit Hop (hop.js): reuses the Roll Along screens ---------- */
 .hop { background: #7cc8ff; }
 .hop-hearts { letter-spacing: 1px; }
+.hop-coin { display: inline-block; width: .9em; height: .9em; border-radius: 50%; vertical-align: -.1em; background: radial-gradient(circle at 45% 45%, #f5b915 0 38%, #ffd23f 40% 62%, #c98a0b 64%); box-shadow: inset -1px -1px 0 #0002; }
+.roll-opt small .hop-coin, .hop-runner small .hop-coin { width: 1em; height: 1em; }
 .hop-thumb { width: 52px; height: 52px; display: block; flex: none; }
 .roll-mine .hop-thumb { width: 48px; height: 48px; }
 .hop-bests { display: flex; flex-direction: column; gap: 2px; align-items: center; margin-top: 12px; font-weight: 700; color: #56608a; }
