@@ -10,6 +10,7 @@ import { createFun, speechOn, setSpeech, say as speak } from './fun.js';
 import { FISH_LOOKS, FISH_TANKS, FISH_DECOR, fishFor, startFishFeeding } from './fish.js';
 
 const UNLOCK_MINUTES = 5;
+const GAME_ROOM_URL = '../game-room/'; // the games' own app (GitHub repo game-room, next to this one)
 const RELOAD_AFTER_AWAY_MS = 10 * 60000; // reopening the app after this long loads the newest version
 // Where the 🔍 button searches. The item's name goes on the end of each address.
 const SEARCH_SITES = [
@@ -628,7 +629,6 @@ const actions = {
   'play-start': ({ kid }) => {
     const k = kidById(kid);
     if (!k) return;
-    if (location.hash !== kidHref(k)) location.hash = kidHref(k); // started from the Play menu
     play = { kidId: k.id, extra: 0 };
     hideToast();
     render();
@@ -1031,7 +1031,7 @@ function kidView(kid) {
         <div class="jobs-head"><h2>Jobs</h2>${
           playing
             ? ''
-            : `<span class="jobs-fun"><a class="btn ghost small" href="${kidHref(kid, 'brush')}">🪥 Brush</a><a class="btn ghost small" href="${kidHref(kid, 'play')}">🎈 Play</a></span>`
+            : `<span class="jobs-fun"><a class="btn ghost small" href="${kidHref(kid, 'brush')}">🪥 Brush</a><button class="btn ghost small" data-action="play-start" data-kid="${esc(kid.id)}">🎈 Pretend</button><a class="btn ghost small" href="${GAME_ROOM_URL}">🎮 Games</a></span>`
         }</div>
         ${jobs}
       </section>
@@ -1388,13 +1388,13 @@ function settingsView() {
         <label class="check"><input type="checkbox" data-field="sound" ${data.settings.sound ? 'checked' : ''}> Play a sound when stickers are awarded</label>
       </section>
       <section class="panel">
-        <h2>🪥 Brushing and play</h2>
+        <h2>🪥 Brushing</h2>
         <label class="tier-row">How long to brush
           <select class="field" data-field="brush-seconds">${[60, 90, 120, 150, 180]
             .map((s) => `<option value="${s}"${(data.settings.brushSeconds || 60) === s ? ' selected' : ''}>${s % 60 ? `${Math.floor(s / 60)}½` : s / 60} minute${s === 60 ? '' : 's'}</option>`)
             .join('')}</select>
         </label>
-        <label class="check"><input type="checkbox" data-field="speak" ${speechOn() ? 'checked' : ''}> Speak game instructions out loud on this iPad</label>
+        <label class="check"><input type="checkbox" data-field="speak" ${speechOn() ? 'checked' : ''}> Speak brushing instructions out loud on this iPad</label>
       </section>
       ${syncPanelHTML()}
       <section class="panel">
@@ -1501,7 +1501,7 @@ actions['sign-out'] = async () => {
   location.reload();
 };
 
-/* ---------- Play: toothbrush timer, games, playing together (see fun.js) ---------- */
+/* ---------- toothbrush timer and stickers from the other iPad (see fun.js; the games are in the Game Room) ---------- */
 const fun = createFun({
   app,
   store,

@@ -54,9 +54,9 @@ The sync code is ready, but stays **off** until `firebase-config.js` has your pr
 
 Set `firebaseConfig` back to `null` and upload `firebase-config.js`. Each device goes back to its own pre-sync board. Use Export/Import to carry the latest stickers over.
 
-## Playing together (two iPads)
+## Playing together (two iPads) and the Game Room
 
-The Play menu's **🤝 Play together** games (fill a jar together, send a sticker, and the brushing race) share a few small records in `families/family/live/…`, separate from the board. If your rules only cover the board and its `events`, the app shows "Playing together isn't switched on yet". To switch it on:
+The brushing race here, and the Game Room's games (progress backups, its player list, and **🤝 Play together**), share a few small records in `families/family/live/…`, separate from the board. If your rules only cover the board and its `events`, the app shows "Playing together isn't switched on yet". To switch it on:
 
 1. Open **console.firebase.google.com → Firestore Database → Rules**.
 2. Inside the `match /families/{familyId}` block, next to the `match /events/{eventId}` block, add:
