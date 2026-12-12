@@ -898,5 +898,25 @@ input[type='color'] { width: 64px; height: 48px; border: 2px solid var(--line); 
 .roll-targets { color: #56608a; font-weight: 700; margin: 4px 0; }
 .roll-unlock { display: inline-block; background: #e6dcff; color: #3a1f80; border-radius: 999px; padding: 4px 16px; font-weight: 800; margin-top: 8px; }
 .roll-keys { background: #ffe9c7; }
+.roll-mine { display: flex; margin-left: auto !important; margin-right: auto !important; align-items: center; gap: 12px; border: 0; border-radius: 22px; padding: 8px 18px 8px 10px; margin: 0 0 14px; background: #fff4c7; color: #1d2142; font: inherit; text-align: left; box-shadow: 0 4px 0 #0002; min-height: 60px; }
+.roll-mine b { display: block; font-size: 20px; }
+.roll-mine small { color: #8a6d1a; font-weight: 700; }
+.roll-mine-ball { position: relative; width: 44px; height: 44px; border-radius: 50%; box-shadow: inset -6px -8px 0 #0002; flex: none; }
+.roll-mine-ball i { position: absolute; left: 50%; top: -20px; transform: translateX(-50%); font-style: normal; font-size: 26px; }
+.roll-worlds { flex-wrap: wrap; gap: 8px; }
+.roll-worlds .roll-world { font-size: 17px; padding: 8px 14px; }
+.roll-opts { display: flex; justify-content: center; gap: 7px; flex-wrap: wrap; margin-bottom: 14px; }
+.roll-opt { width: 46px; height: 46px; border-radius: 50%; border: 4px solid transparent; background: #e3e7f5; box-shadow: inset -6px -8px 0 #0002, 0 2px 6px #0003; display: grid; place-items: center; font-size: 24px; padding: 0; line-height: 1; }
+.roll-opt[aria-pressed=true] { border-color: #1d2142; transform: scale(1.12); }
+.roll-opt.locked { background: #dfe3ef; box-shadow: inset 0 0 0 2px #c3c9dc; font-size: 18px; align-content: center; }
+.roll-opt.locked small { display: block; font-size: 11px; font-weight: 800; color: #56608a; }
+.roll-label small { font-weight: 700; color: #8a93b8; margin-left: 6px; }
+.roll-levels { display: flex; gap: 10px; justify-content: center; flex-wrap: wrap; }
+.roll-level { border: 0; border-radius: 999px; padding: 10px 22px; font: inherit; font-weight: 800; font-size: 20px; background: #e3e7f5; color: #56608a; min-height: 52px; }
+.roll-level[aria-pressed=true] { background: #1d2142; color: #fff; }
+.roll-daily { width: 100%; margin-bottom: 14px; background: #fff7dc; }
+.roll-sibs { display: block; color: #3a6b2a !important; font-weight: 800 !important; margin-top: 2px; }
+.roll-note { margin-top: 10px; font-size: 14px; }
+.roll-points span { color: #8a6d1a; font-weight: 700; font-size: 14px; }
 @media (prefers-reduced-motion: reduce) { .roll-hint { transition: none; } }
 @media (min-width: 640px) { .roll-panel { width: min(760px, 100%); } .roll-tracks { grid-template-columns: repeat(2, minmax(0, 1fr)); } }

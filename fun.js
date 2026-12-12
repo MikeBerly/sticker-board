@@ -905,6 +905,9 @@ export function createFun(ctx) {
   const ROLL = rollGame({
     app,
     say,
+    esc,
+    live,
+    others,
     onCleanup: (fn) => cur?.cleanup.push(fn),
     playHref: (kid) => kidHref(kid, 'play'),
     soloShell: (kid, title, body) => shell(kid, title, kidHref(kid, 'play'), 'Play', body),

@@ -1,198 +1,70 @@
 /*
  * roll.js — Roll Along (Play menu): press anywhere and slide a finger to roll a ball along a track in the sky
- * without rolling off. Two worlds of tracks with stars, checkpoints, speed pads, moving islands, ice, mud,
- * moving belts, crumbling tiles, keys that build bridges, and diagonal and curved paths.
- * Each kid's best times, medals, ghost runs and ball choice are saved on this iPad.
+ * without rolling off. Three worlds of tracks (roll-tracks.js), Surprise tracks made fresh each time, and a
+ * Track of the Day that is the same for everyone.
+ *
+ * Track things: stars, checkpoints, speed pads, moving islands, ice, mud, moving belts, crumbling tiles,
+ * keys that build bridges, springs that jump gaps, bumpers, magic doors, buttons that switch bridges,
+ * blinking tiles, wind and spinning platforms.
+ *
+ * Each kid's best times, medals, star badges, ghost runs and ball choices are saved on this iPad, and
+ * (when sync is on) backed up to Firebase so they come back if the iPad's storage is ever cleared.
  *
  * The rules of the game (buildTrack / newRun / stepRun) are separate from the drawing, so the same code
  * can be run without a screen to check that every track can be finished.
  */
 
-/* ---------- track pieces ---------- */
-// A piece is a flat polygon in the sky: { pts: [[x, y], ...], kind?, push?, gate? }. +y is forward.
-const rect = (x, y, w, h, o = {}) => ({ pts: [[x, y], [x + w, y], [x + w, y + h], [x, y + h]], ...o });
-function strip(a, b, w, o = {}) {
-  const dx = b[0] - a[0], dy = b[1] - a[1], L = Math.hypot(dx, dy), nx = (-dy / L) * (w / 2), ny = (dx / L) * (w / 2);
-  return { pts: [[a[0] - nx, a[1] - ny], [b[0] - nx, b[1] - ny], [b[0] + nx, b[1] + ny], [a[0] + nx, a[1] + ny]], ...o };
-}
-function disc(x, y, r, o = {}) {
-  const pts = [];
-  for (let i = 0; i < 12; i++) pts.push([x + r * Math.cos((i / 12) * Math.PI * 2), y + r * Math.sin((i / 12) * Math.PI * 2)]);
-  return { pts, ...o };
-}
-/** A straight-sided path through points, with round joints where it bends. */
-function path(points, w, o = {}) {
-  const out = [];
-  for (let i = 0; i < points.length - 1; i++) out.push(strip(points[i], points[i + 1], w, o));
-  for (let i = 1; i < points.length - 1; i++) out.push(disc(points[i][0], points[i][1], w / 2, o));
-  return out;
-}
-/** A curved road: centre (cx, cy), radius r to the middle of the road, width w, from angle a0 to a1. */
-function arc(cx, cy, r, w, a0, a1, o = {}) {
-  const n = Math.max(3, Math.ceil((Math.abs(a1 - a0) * r) / 1.1)), out = [], ri = r - w / 2, ro = r + w / 2;
-  for (let i = 0; i < n; i++) {
-    const s = a0 + ((a1 - a0) * i) / n, e = a0 + ((a1 - a0) * (i + 1)) / n + (a1 > a0 ? 0.004 : -0.004);
-    const P = (rr, a) => [cx + rr * Math.cos(a), cy + rr * Math.sin(a)];
-    out.push({ pts: [P(ri, s), P(ro, s), P(ro, e), P(ri, e)], ...o });
-  }
-  return out;
-}
-/** A patch of crumbling tiles. */
-function crumble(x, y, w, h, tw, th) {
-  const out = [];
-  for (let j = 0; j < Math.round(h / th); j++) for (let i = 0; i < Math.round(w / tw); i++) out.push(rect(x + i * tw, y + j * th, tw, th, { kind: 'crumble' }));
-  return out;
-}
-const mid = (cx, cy, r, a) => [+(cx + r * Math.cos(a)).toFixed(2), +(cy + r * Math.sin(a)).toFixed(2)];
-const PI = Math.PI;
-/**
- * A road that follows turns: start at (x, y) heading h (PI/2 is forward), width w.
- * ops: ['s', length, opts?] straight, ['l' | 'r', radius, degrees, opts?] bend left or right.
- * Returns the pieces, plus the middle of each part (handy for stars) and where it ends.
- */
-function road(x, y, h, w, ops) {
-  const pieces = [], marks = [], line = [[x, y]];
-  for (const op of ops) {
-    if (op[0] === 's') {
-      const nx = x + Math.cos(h) * op[1], ny = y + Math.sin(h) * op[1];
-      pieces.push(strip([x, y], [nx, ny], w, op[2] || {}));
-      marks.push([+((x + nx) / 2).toFixed(2), +((y + ny) / 2).toFixed(2)]);
-      x = nx; y = ny;
-      line.push([x, y]);
-    } else {
-      const dir = op[0] === 'l' ? 1 : -1, r = op[1], ang = (op[2] * PI) / 180;
-      const cx = x + Math.cos(h + (dir * PI) / 2) * r, cy = y + Math.sin(h + (dir * PI) / 2) * r;
-      const a0 = Math.atan2(y - cy, x - cx), a1 = a0 + dir * ang;
-      const o = op[3] || {};
-      pieces.push(...arc(cx, cy, r, o.w || w, a0, a1, o));
-      marks.push(mid(cx, cy, r, (a0 + a1) / 2));
-      for (let i = 1; i <= 8; i++) line.push([cx + r * Math.cos(a0 + ((a1 - a0) * i) / 8), cy + r * Math.sin(a0 + ((a1 - a0) * i) / 8)]);
-      x = cx + r * Math.cos(a1); y = cy + r * Math.sin(a1); h += dir * ang;
-    }
-  }
-  return { pieces, marks, line, end: [+x.toFixed(2), +y.toFixed(2)] };
-}
-const CURVY = road(0, 8, PI / 2, 3.6, [['s', 4], ['r', 6, 90], ['l', 6, 90], ['s', 6], ['l', 6, 90], ['r', 6, 90], ['s', 6]]);
-const SNAKE = road(0, 8, PI / 2, 3.4, [['s', 3], ['r', 5, 90], ['l', 4, 180], ['s', 4], ['r', 4, 180], ['s', 4, { kind: 'ice' }], ['l', 4, 180], ['s', 4, { kind: 'ice' }], ['r', 4, 90], ['s', 4]]);
+import { TRACKS, WORLDS, rect, surprise, dailyTrack, dayKey, LEVELS, SWITCH_COLORS } from './roll-tracks.js';
+export { TRACKS, WORLDS, surprise, dailyTrack };
 
-/* ---------- tracks ---------- */
-// World 1 pieces are [x, y, width, length]. medals: [gold, silver] seconds (bronze = finishing).
-export const TRACKS = [
-  { id: 'sunny', world: 1, name: 'Sunny Path', em: '🌼', about: 'Wide and easy', top: '#7fd85a', top2: '#93e46d', side: '#4e9e37', tint: '#e6f8d9', medals: [14, 20],
-    pieces: [[-3,0,6,12],[-2.5,12,5,18],[-2.5,30,13,6],[4.5,36,6,20],[-6,56,16.5,6],[-6,62,6,18],[-8,80,10,11]],
-    stars: [[0,8],[0,22],[4,33],[7.5,44],[7.5,52],[2,59],[-3,68],[-3,76]],
-    checks: [[0,2.5],[7.5,38],[-3,64]], finish: 85 },
-  { id: 'garden', world: 1, name: 'Garden Wiggle', em: '🌷', about: 'Lots of easy turns', top: '#ff9ec4', top2: '#ffb3d1', side: '#d46b98', tint: '#ffe4ef', medals: [15, 22],
-    pieces: [[-3,0,6,10],[-2,10,4,10],[-2,20,12,4],[6,24,4,12],[-8,36,18,4],[-8,40,4,12],[-8,52,14,4],[2,56,4,12],[-4,68,12,10]],
-    stars: [[0,15],[4,22],[8,30],[1,38],[-6,46],[-1,54],[4,61],[4,65]],
-    checks: [[0,2.5],[8,26],[-6,42],[4,58]], finish: 73 },
-  { id: 'zigzag', world: 1, name: 'Zigzag Bridges', em: '🌉', about: 'Skinny bridges and a speed pad', top: '#5ab8f5', top2: '#73c6fa', side: '#2f7fb8', tint: '#dcefff', medals: [12, 18],
-    pieces: [[-3,0,6,10],[-1.25,10,2.5,12],[-4,22,8,6],[1.5,28,2.5,10],[-2,38,8,5],[-1.5,43,2.5,10],[-6,53,8,5],[-5,58,3,16],[-8,74,10,11]],
-    boosts: [[-5,61,3,3]],
-    stars: [[0,15],[2.75,33],[2,40.5],[-0.25,48],[-3.5,67],[-3.5,71]],
-    checks: [[0,2.5],[0,25],[4.5,40.5],[-2,55.5]], finish: 79 },
-  { id: 'speedy', world: 1, name: 'Speedy Slide', em: '🚀', about: 'Three speed pads. Zoom!', top: '#4fd1c5', top2: '#6ee0d5', side: '#2a9d93', tint: '#d9f7f4', medals: [13, 19],
-    pieces: [[-3,0,6,10],[-2,10,4,30],[-2,40,10,6],[4,46,4,20],[-6,66,14,6],[-6,72,4,14],[-9,86,10,10]],
-    boosts: [[-2,14,4,3],[4,50,4,3],[-6,74,4,3]],
-    stars: [[0,8],[0,26],[0,34],[3,43],[6,58],[1,69],[-4,80],[-4,84]],
-    checks: [[0,2.5],[6,48],[-4,70]], finish: 91 },
-  { id: 'islands', world: 1, name: 'Moving Islands', em: '🏝️', about: 'Wait for the islands to line up', top: '#b48cf2', top2: '#c4a2f7', side: '#7a55bd', tint: '#efe5ff', medals: [20, 30],
-    pieces: [[-3,0,6,10],[-1.5,10,3,10],[-3,26,6,6],[-1.2,32,2.4,10],[-4,42,8,5],[-1.5,53,3,8],[-5,69,10,11]],
-    movers: [{ r: [-2,20,4,6], ax: 3.5, ay: 0, p: 7, ph: 0 }, { r: [-2,47,4,6], ax: 4, ay: 0, p: 8, ph: 1.5 }, { r: [-2,62,4,6], ax: 0, ay: 2.5, p: 6, ph: -1.2 }],
-    stars: [[0,15],[0,30],[0,37],[2.5,44.5],[0,59],[0,66]],
-    checks: [[0,2.5],[0,28],[0,44.5],[0,56]], finish: 74 },
-  { id: 'tightrope', world: 1, name: 'Tightrope', em: '🎪', about: 'Super skinny. Go slow!', top: '#ff6b6b', top2: '#ff8787', side: '#c44545', tint: '#ffe3e3', medals: [14, 22],
-    pieces: [[-3,0,6,8],[-0.9,8,1.8,12],[-3,20,6,4],[-0.9,24,1.8,8],[-0.9,32,6,1.8],[3.3,33.8,1.8,10],[-1,43.8,8,4],[-0.9,47.8,1.8,12],[-4,59.8,8,10]],
-    stars: [[0,14],[0,28],[2.5,32.9],[4.2,39],[0,53],[0,57]],
-    checks: [[0,2.5],[0,22],[3,45.8]], finish: 64.8 },
-  { id: 'busy', world: 1, name: 'Busy Islands', em: '⛵', about: 'Moving islands and a long boat', top: '#7f8cff', top2: '#98a3ff', side: '#4b56c9', tint: '#e3e6ff', medals: [22, 32],
-    pieces: [[-3,0,6,10],[-3,16,6,6],[-3,32,6,6],[-1.5,47,3,8],[-5,61,10,10]],
-    movers: [{ r: [-2,10,4,6], ax: 3, ay: 0, p: 7, ph: 0 }, { r: [-2,22,4,10], ax: 3.5, ay: 0, p: 7, ph: 2 },
-      { r: [-2,39,4,7], ax: 0, ay: 2, p: 6, ph: 0 }, { r: [-2,55,4,6], ax: 4, ay: 0, p: 8, ph: 1 }],
-    stars: [[0,13],[0,19],[0,29.5],[0,35],[0,44],[0,51],[0,58]],
-    checks: [[0,2.5],[0,19],[0,35],[0,51]], finish: 66 },
-  { id: 'adventure', world: 1, name: 'Big Adventure', em: '🏔️', about: 'A bit of everything', top: '#ffb03b', top2: '#ffc263', side: '#c97d14', tint: '#fff0d6', pad: '#ff4f6d', medals: [20, 30],
-    pieces: [[-3,0,6,10],[-1.5,10,3,10],[-1.5,20,12,4],[7.5,24,3,10],[-4,34,14.5,5],[-4,45,4,6],[-2.8,51,2.4,10],[-6,61,12,5],[2,66,3,10],[-3,76,10,10]],
-    movers: [{ r: [-4,39,4,6], ax: 3, ay: 0, p: 7, ph: 0 }],
-    boosts: [[7.5,25,3,2.5]],
-    stars: [[0,15],[5,22],[9,30],[3,36.5],[-2,42],[-1.6,56],[-2,63.5],[3.5,70]],
-    checks: [[0,2.5],[9,22.5],[-2,36.5],[-2,48],[3.5,64]], finish: 81 },
-
-  /* ---------- World 2 ---------- */
-  { id: 'crumble', world: 2, name: 'Crumble Path', em: '🍪', about: 'Tiles fall after you roll on them', tip: 'The tiles fall after you roll on them. Keep moving!',
-    top: '#ffd166', top2: '#ffdb85', side: '#c99a2e', tint: '#fff3d1', medals: [9, 13],
-    pieces: [rect(-3,0,6,8), ...crumble(-2,8,4,16,2,2), rect(-3,24,6,5), ...crumble(-1.5,29,3,12,1.5,2), rect(-1.5,41,9,4), ...crumble(3.5,45,4,12,2,2), rect(1.5,57,8,10)],
-    stars: [[0,12],[0,20],[0,35],[5.5,43],[5.5,50],[5.5,54]],
-    checks: [[0,2.5],[0,26.5],[2,43]], finish: 62 },
-  { id: 'ice', world: 2, name: 'Ice Rink', em: '⛸️', about: 'Slippery! Steer early', tip: 'Ice is slippery. Steer early and gently!',
-    top: '#9fd8ff', top2: '#b5e2ff', side: '#5aa6d6', tint: '#e2f4ff', medals: [12, 18],
-    pieces: [rect(-3,0,6,8), rect(-4,8,8,14,{kind:'ice'}), rect(-2,22,4,4), rect(-2,26,4,12,{kind:'ice'}), rect(-2,38,4,6), rect(2,38,4,6,{kind:'ice'}), rect(6,38,4,9),
-      disc(8,47,2), strip([8,47],[2,60],4,{kind:'ice'}), rect(-3,58,10,10)],
-    stars: [[0,14],[0,24],[0,32],[5,41],[8,45.5],[5,53.5]],
-    checks: [[0,2.5],[0,24],[8,45]], finish: 64 },
-  { id: 'mud', world: 2, name: 'Mud and Ice', em: '🐷', about: 'Sticky mud, then slippery ice', tip: 'Mud is slow and ice is slippery!',
-    top: '#a3d977', top2: '#b4e28c', side: '#6c9e45', tint: '#eaf7dc', medals: [12, 17],
-    pieces: [rect(-3,0,6,8), rect(-3,8,6,10,{kind:'mud'}), rect(-3,18,6,3), rect(-1.5,21,3,10,{kind:'ice'}), rect(-4,31,8,4),
-      ...path([[0,35],[-6,45]],3,{kind:'mud'}), disc(-6,45,1.8), strip([-6,45],[0,55],3,{kind:'ice'}), rect(-4,55,8,10)],
-    stars: [[0,13],[0,26],[-3,40],[-6,45],[-3,50]],
-    checks: [[0,2.5],[0,19.5],[0,33]], finish: 60 },
-  { id: 'belts', world: 2, name: 'Belt Factory', em: '🏭', about: 'Moving belts push you around', tip: 'The belts push you. Roll against them!',
-    top: '#c3c8d6', top2: '#d2d6e1', side: '#868da3', tint: '#eceef4', medals: [8, 12],
-    pieces: [rect(-3,0,6,8), rect(-3,8,6,10,{kind:'conv',push:[2.4,0]}), rect(-3,18,6,3), rect(-3,21,6,8,{kind:'conv',push:[-2.4,0]}), rect(-3,29,6,4),
-      rect(-1.5,33,3,10,{kind:'conv',push:[0,-2.5]}), rect(-3,43,6,4), rect(-1.5,47,3,10,{kind:'conv',push:[0,4]}), rect(-4,57,8,10)],
-    stars: [[0,13],[0,25],[0,38],[0,52]],
-    checks: [[0,2.5],[0,19.5],[0,31],[0,45]], finish: 62 },
-  { id: 'keys', world: 2, name: 'Key Quest', em: '🔑', about: 'Find keys to build the bridges', tip: 'Grab the key to build the bridge!',
-    top: '#f4a261', top2: '#f6b27b', side: '#c26b2a', tint: '#fde8d7', medals: [16, 23],
-    pieces: [rect(-3,0,6,8), rect(-2,8,4,10), rect(-8,18,10,4), rect(-8,22,3,6), rect(-2,22,4,8,{gate:'a'}), rect(-4,30,8,4), rect(4,30,6,3),
-      rect(-1.5,34,3,6), rect(-1.5,40,3,8,{gate:'b'}), rect(-4,48,8,10)],
-    keys: [{ x: -6.5, y: 26, id: 'a' }, { x: 8.5, y: 31.5, id: 'b' }],
-    stars: [[0,12],[-6.5,20],[0,26],[6,31.5],[0,37],[0,44]],
-    checks: [[0,2.5],[0,32]], finish: 53 },
-  { id: 'curvy', world: 2, name: 'Curvy Road', em: '🌊', about: 'Smooth bends left and right', tip: 'Follow the curves!',
-    top: '#ff8fab', top2: '#ffa3ba', side: '#cc5a78', tint: '#ffe3ea', medals: [9, 13],
-    pieces: [rect(-3,0,6,8.2), ...CURVY.pieces, rect(-4,48,8,10)],
-    stars: [CURVY.marks[1], CURVY.marks[2], CURVY.marks[3], CURVY.marks[4], CURVY.marks[5], CURVY.marks[6]],
-    checks: [[0,2.5], CURVY.marks[3], CURVY.marks[6]], finish: 53, route: CURVY.line },
-  { id: 'diagonal', world: 2, name: 'Diagonal Dash', em: '⚡', about: 'Zig and zag on slanted paths', tip: 'These paths go on a slant!',
-    top: '#90e0ef', top2: '#a8e8f3', side: '#4aa8bd', tint: '#e0f7fb', medals: [9, 13],
-    pieces: [rect(-3,0,6,8), ...path([[0,7],[6,15],[-2,25],[4,33],[4,40]],3), strip([4,40],[-4,52],2.6), disc(4,40,1.5), rect(-8,50,9,10)],
-    stars: [[3,11],[2,20],[1,29],[4,37],[0,46]],
-    checks: [[0,2.5],[-2,25],[4,38]], finish: 55 },
-  { id: 'snake', world: 2, name: 'Snake Bends', em: '🐍', about: 'Tight U-turns and icy bits', tip: 'Tight turns! Go slow around the bends.',
-    top: '#b8a1ff', top2: '#c7b5ff', side: '#7d63d1', tint: '#ece6ff', medals: [12, 18],
-    pieces: [rect(-3,0,6,8.2), ...SNAKE.pieces, rect(SNAKE.end[0]-4,SNAKE.end[1]-0.2,8,10)],
-    stars: SNAKE.marks.filter((_, i) => i % 2 === 1).concat([SNAKE.marks[6]]),
-    checks: [[0,2.5], SNAKE.marks[3], SNAKE.marks[7]], finish: +(SNAKE.end[1] + 5).toFixed(2), route: SNAKE.line },
-  { id: 'grand', world: 2, name: 'Grand Tour', em: '👑', about: 'Every trick in one big track', tip: 'This one has everything. Good luck!',
-    top: '#ffcf56', top2: '#ffd978', side: '#c99a1d', tint: '#fff3cf', pad: '#ff4f6d', medals: [16, 24],
-    pieces: [rect(-3,0,6,8), ...arc(5,8,5,3.4,PI,PI/2), rect(4.95,11.3,8.1,3.4,{kind:'ice'}), ...arc(13,18,5,3.4,-PI/2,0),
-      rect(16.3,17.95,3.4,8.1,{kind:'conv',push:[-2,0]}), rect(15,26,6,4), ...crumble(16.3,30,3.4,10,1.7,2), rect(14,40,8,4), rect(22,40,4,3),
-      strip([18,43.5],[10,54],3,{gate:'a'}), disc(10,54,2.2), rect(8.5,54,3,6.05,{kind:'mud'}), ...arc(4,60,6,3,0,PI/2), rect(-6,63,10.5,11)],
-    keys: [{ x: 24.5, y: 41.5, id: 'a' }],
-    stars: [[0,5], mid(5,8,5,3*PI/4), [9,13], [18,22], [18,35], [14,48.8], [10,57], mid(4,60,6,PI/4)],
-    checks: [[0,2.5],[18,28],[18,42],[10,55]], finish: 69 },
-];
-export const WORLDS = [
-  { n: 1, name: 'World 1', em: '🌤️' },
-  { n: 2, name: 'World 2', em: '❄️' },
-];
+/* ---------- things to unlock ---------- */
+// need: how many of something unlocks it. by: 'pts' medal points, 'stars' ⭐ badges (all stars on a track),
+// 'dice' Surprise or Today tracks finished.
 const COLORS = ['#ff6b4a', '#ff5fa2', '#ffc93c', '#3fa7ff', '#8a5cff', '#2ec27e'];
-// Special balls, unlocked by medal points (bronze 1, silver 2, gold 3 on each track).
 export const STYLES = [
-  { id: 'rainbow', name: 'Rainbow', em: '🌈', need: 4, bg: 'conic-gradient(#ff5f5f,#ffc93c,#2ec27e,#3fa7ff,#8a5cff,#ff5f5f)' },
-  { id: 'smiley', name: 'Smiley', em: '🙂', need: 8, bg: '#ffd23f' },
-  { id: 'planet', name: 'Planet', em: '🪐', need: 14, bg: '#3f8cff' },
-  { id: 'galaxy', name: 'Galaxy', em: '🌌', need: 20, bg: '#2a1f5e' },
-  { id: 'disco', name: 'Disco', em: '🪩', need: 28, bg: '#b8c0cc' },
-  { id: 'fire', name: 'Fire', em: '🔥', need: 36, bg: '#ff7a1a' },
+  { id: 'rainbow', name: 'Rainbow', em: '🌈', need: 4, by: 'pts', bg: 'conic-gradient(#ff5f5f,#ffc93c,#2ec27e,#3fa7ff,#8a5cff,#ff5f5f)' },
+  { id: 'smiley', name: 'Smiley', em: '🙂', need: 8, by: 'pts', bg: '#ffd23f' },
+  { id: 'planet', name: 'Planet', em: '🪐', need: 14, by: 'pts', bg: '#3f8cff' },
+  { id: 'galaxy', name: 'Galaxy', em: '🌌', need: 20, by: 'pts', bg: '#2a1f5e' },
+  { id: 'disco', name: 'Disco', em: '🪩', need: 28, by: 'pts', bg: '#b8c0cc' },
+  { id: 'fire', name: 'Fire', em: '🔥', need: 36, by: 'pts', bg: '#ff7a1a' },
 ];
+export const HATS = [
+  { id: '', name: 'No hat', em: '🚫' },
+  { id: 'cap', name: 'Cap', em: '🧢', need: 1, by: 'stars' },
+  { id: 'bow', name: 'Bow', em: '🎀', need: 3, by: 'stars' },
+  { id: 'sun', name: 'Sun hat', em: '👒', need: 5, by: 'stars' },
+  { id: 'top', name: 'Top hat', em: '🎩', need: 8, by: 'stars' },
+  { id: 'grad', name: 'Smart hat', em: '🎓', need: 12, by: 'stars' },
+  { id: 'crown', name: 'Crown', em: '👑', need: 16, by: 'stars' },
+];
+export const TRAILS = [
+  { id: '', name: 'No trail', em: '🚫' },
+  { id: 'sparkle', name: 'Sparkles', em: '✨', need: 10, by: 'pts' },
+  { id: 'bubbles', name: 'Bubbles', em: '🫧', need: 18, by: 'pts' },
+  { id: 'hearts', name: 'Hearts', em: '💖', need: 24, by: 'pts' },
+  { id: 'rainbow', name: 'Rainbow', em: '🌈', need: 32, by: 'pts' },
+  { id: 'comet', name: 'Comet', em: '☄️', need: 44, by: 'pts' },
+];
+export const SKIES = [
+  { id: '', name: 'Sunny sky', em: '☀️', top: '#5fb8ff', mid: '#cdeeff', low: '#8ec9f2', cloud: '#ffffff' },
+  { id: 'candy', name: 'Candy', em: '🍭', need: 1, by: 'dice', top: '#ff9ccf', mid: '#ffe3f1', low: '#ffc1e0', cloud: '#fff4fb' },
+  { id: 'ocean', name: 'Ocean', em: '🐠', need: 3, by: 'dice', top: '#0b6fa8', mid: '#5fd0d8', low: '#1d8fb5', cloud: '#bff3ff', bubbles: true },
+  { id: 'sunset', name: 'Sunset', em: '🌅', need: 6, by: 'dice', top: '#5a3d8a', mid: '#ffb36b', low: '#ff7a7a', cloud: '#ffd9c2' },
+  { id: 'night', name: 'Night', em: '🌙', need: 10, by: 'dice', top: '#0d1640', mid: '#3a4f8f', low: '#1b2a5e', cloud: '#8fa0d8', stars: true },
+  { id: 'space', name: 'Space', em: '🪐', need: 15, by: 'dice', top: '#05030f', mid: '#2a1450', low: '#0b0620', cloud: '#5b3fa0', stars: true, planets: true },
+];
+const BY = { pts: '🏅', stars: '⭐', dice: '🎲' };
+const BY_WORDS = { pts: 'medal points', stars: 'star badges', dice: 'surprise tracks finished' };
 
 /* ---------- tuning ---------- */
 const R = 0.5; // ball radius
 const BOOST = 14; // speed-pad speed
 const DRAG_FULL = 70; // px of drag for full push
 const T = 1.4; // track thickness
+const G = 28; // gravity
+const JUMP = 9; // how fast a spring throws the ball up
+const BOUNCE = 4.5; // how hard bumpers push
 const PITCH = 0.38, cP = Math.cos(PITCH), sP = Math.sin(PITCH);
 // How each surface feels: push strength, slowing while pushing / not pushing, grip when turning, top speed.
 const SURF = {
@@ -216,6 +88,33 @@ function ccw(pts) {
   return a < 0 ? [...pts].reverse() : pts;
 }
 const asPiece = (p) => (Array.isArray(p) ? rect(...p) : p);
+// A piece's own corner -> where it is now (moving islands slide, platforms spin), and back.
+function wpt(p, q) {
+  if (p.spin) {
+    const c = Math.cos(p.ang), s = Math.sin(p.ang), dx = q[0] - p.c[0], dy = q[1] - p.c[1];
+    return [p.c[0] + dx * c - dy * s, p.c[1] + dx * s + dy * c];
+  }
+  return [q[0] + p.ox, q[1] + p.oy];
+}
+function lpt(p, x, y) {
+  if (p.spin) {
+    const c = Math.cos(-p.ang), s = Math.sin(-p.ang), dx = x - p.c[0], dy = y - p.c[1];
+    return [p.c[0] + dx * c - dy * s, p.c[1] + dx * s + dy * c];
+  }
+  return [x - p.ox, y - p.oy];
+}
+const blinkLeft = (run, p) => {
+  // seconds until a blinking tile switches (positive: it's on now; negative: it's off now)
+  const [per, ph, on] = p.blink, f = (((run.clock / per + ph) % 1) + 1) % 1;
+  return f < on ? (on - f) * per : -(1 - f) * per;
+};
+function isSolid(run, p) {
+  if (p.gone != null) return false;
+  if (p.gate && !run.keys.has(p.gate)) return false;
+  if (p.sw && !!run.sw[p.sw.id] !== p.sw.on) return false;
+  if (p.blink && blinkLeft(run, p) < 0) return false;
+  return true;
+}
 
 /** Turns a track's description into pieces ready to play. */
 export function buildTrack(def) {
@@ -228,87 +127,139 @@ export function buildTrack(def) {
   for (const p of pieces) {
     const xs = p.pts.map((q) => q[0]), ys = p.pts.map((q) => q[1]);
     p.box = [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)];
-    p.ox = 0; p.oy = 0; p.dx = 0; p.dy = 0;
+    p.ox = 0; p.oy = 0; p.dx = 0; p.dy = 0; p.ang = 0;
   }
-  // Only draw a side wall where the edge isn't joined to another piece.
-  const solid = pieces.filter((p) => !p.m && !p.gate && p.kind !== 'crumble');
+  // Only draw a side wall where the edge isn't joined to another piece that's always there.
+  const still = pieces.filter((p) => !p.m && !p.spin && !p.gate && !p.sw && !p.blink && p.kind !== 'crumble');
   for (const p of pieces) {
     p.sides = [];
     for (let i = 0; i < p.pts.length; i++) {
       const a = p.pts[i], b = p.pts[(i + 1) % p.pts.length], L = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
       const nx = (b[1] - a[1]) / L, ny = -(b[0] - a[0]) / L;
-      const open = p.m || [0.2, 0.5, 0.8].some((t) => {
+      const open = p.m || p.spin || [0.2, 0.5, 0.8].some((t) => {
         const x = a[0] + (b[0] - a[0]) * t + nx * 0.06, y = a[1] + (b[1] - a[1]) * t + ny * 0.06;
-        return !solid.some((q) => q !== p && inPoly(q.pts, x, y));
+        return !still.some((q) => q !== p && inPoly(q.pts, x, y));
       });
-      if (open) p.sides.push([i, nx, ny]);
+      if (open) p.sides.push(i);
     }
   }
   const boosts = (def.boosts || []).map((b) => (Array.isArray(b) ? { ...rect(...b), dir: [0, 1] } : b));
-  return { def, pieces, boosts, movers: pieces.filter((p) => p.m), crumbles: pieces.filter((p) => p.kind === 'crumble'), last: pieces[def.pieces.length - 1] };
+  return {
+    def, pieces, boosts,
+    movers: pieces.filter((p) => p.m),
+    spinners: pieces.filter((p) => p.spin),
+    crumbles: pieces.filter((p) => p.kind === 'crumble'),
+    springs: (def.springs || []).map((s) => ({ ...s })),
+    bumpers: (def.bumpers || []).map((s) => ({ ...s })),
+    portals: (def.portals || []).map((s) => ({ ...s })),
+    buttons: (def.buttons || []).map((s) => ({ ...s })),
+    winds: def.winds || [],
+    last: pieces[def.pieces.length - 1],
+  };
 }
 
 export function newRun(track) {
   const c = track.def.checks[0];
   const run = {
-    track, clock: 0, time: 0, started: false, state: 'play', checkAt: 0, boostT: 0,
-    got: track.def.stars.map(() => false), keys: new Set(), keyAt: {},
-    ball: { x: c[0], y: c[1], z: R, vx: 0, vy: 0, vz: 0, falling: false, fallT: 0, pop: 1, mx: 0, my: 0 },
+    track, clock: 0, time: 0, started: false, state: 'play', checkAt: 0, boostT: 0, zapT: 0, falls: 0,
+    got: track.def.stars.map(() => false), keys: new Set(), keyAt: {}, sw: {}, swAt: {},
+    ball: { x: c[0], y: c[1], z: R, vx: 0, vy: 0, vz: 0, falling: false, air: false, fallT: 0, pop: 1, mx: 0, my: 0 },
   };
   for (const p of track.crumbles) { p.touch = null; p.gone = null; }
+  for (const p of track.spinners) p.ang = 0;
+  for (const q of track.buttons) q.down = false;
   return run;
 }
 function respawn(run) {
   const c = run.track.def.checks[run.checkAt];
-  Object.assign(run.ball, { x: c[0], y: c[1], z: R, vx: 0, vy: 0, vz: 0, falling: false, fallT: 0, pop: 0 });
+  Object.assign(run.ball, { x: c[0], y: c[1], z: R, vx: 0, vy: 0, vz: 0, falling: false, air: false, fallT: 0, pop: 0 });
   run.boostT = 0;
+  run.sw = { ...run.swAt };
   for (const p of run.track.crumbles) { p.touch = null; p.gone = null; }
+  for (const q of run.track.buttons) q.down = false;
 }
 export function supportAt(run, x, y) {
   const e = 0.05;
   for (const p of run.track.pieces) {
-    if (p.gate && !run.keys.has(p.gate)) continue;
-    if (p.gone != null) continue;
-    const lx = x - p.ox, ly = y - p.oy, b = p.box;
+    if (!isSolid(run, p)) continue;
+    const [lx, ly] = lpt(p, x, y), b = p.box;
     if (lx < b[0] - e || lx > b[2] + e || ly < b[1] - e || ly > b[3] + e) continue;
     if (inPoly(p.pts, lx, ly) || inPoly(p.pts, lx + e, ly) || inPoly(p.pts, lx - e, ly) || inPoly(p.pts, lx, ly + e) || inPoly(p.pts, lx, ly - e)) return p;
   }
   return null;
+}
+function collect(run, ev) {
+  const def = run.track.def, b = run.ball;
+  def.stars.forEach((s, i) => {
+    if (!run.got[i] && Math.hypot(s[0] - b.x, s[1] - b.y) < 1.0 && b.z < 2.6) { run.got[i] = true; ev('star'); }
+  });
+  for (const kk of def.keys || []) {
+    if (!run.keys.has(kk.id) && Math.hypot(kk.x - b.x, kk.y - b.y) < 1.1) { run.keys.add(kk.id); run.keyAt[kk.id] = run.clock; ev('key'); }
+  }
 }
 
 /** One small step of the game. ev(name) is told about stars, falls, keys and so on. */
 export function stepRun(run, ix, iy, dt, ev = () => {}) {
   const { track } = run, def = track.def, b = run.ball;
   run.clock += dt;
+  // what the ball is riding on, before things move, so it moves with them
+  const ride = !b.falling && !b.air ? supportAt(run, b.x, b.y) : null;
+  const rideAt = ride && (ride.m || ride.spin) ? lpt(ride, b.x, b.y) : null;
   for (const p of track.movers) {
     const s = Math.sin((2 * Math.PI * run.clock) / p.m.p + p.m.ph);
     const nx = p.m.ax * s, ny = p.m.ay * s;
     p.dx = nx - p.ox; p.dy = ny - p.oy; p.ox = nx; p.oy = ny;
   }
+  for (const p of track.spinners) p.ang += p.spin * dt;
+  if (rideAt) [b.x, b.y] = wpt(ride, rideAt);
   for (const p of track.crumbles) if (p.touch != null && p.gone == null && run.clock - p.touch > 0.65) { p.gone = run.clock; ev('crumble'); }
   if (run.state !== 'play' && run.state !== 'won') return;
   if (run.started && run.state === 'play') run.time += dt;
   b.pop = Math.min(1, b.pop + dt * 4);
   b.mx = b.my = 0;
+  run.zapT -= dt;
 
   if (b.falling) {
-    b.vz -= 28 * dt;
+    b.vz -= G * dt;
     b.z += b.vz * dt; b.x += b.vx * dt; b.y += b.vy * dt;
     b.vx *= 0.985; b.vy *= 0.985;
     b.fallT += dt;
     if (b.fallT > 1.0) { respawn(run); ev('respawn'); }
     return;
   }
+  for (const w of track.winds) if (inPoly(w.pts, b.x, b.y)) { b.x += w.push[0] * dt; b.y += w.push[1] * dt; }
+  if (run.state !== 'play') ix = iy = 0;
+  if (ix || iy) run.started = true;
+
+  if (b.air) {
+    // flying after a spring: a little steering, then land (or miss)
+    b.vz -= G * dt;
+    b.z += b.vz * dt;
+    b.vx += ix * 4 * dt; b.vy += iy * 4 * dt;
+    b.mx = b.vx * dt; b.my = b.vy * dt;
+    b.x += b.mx; b.y += b.my;
+    collect(run, ev);
+    if (b.z <= R && b.vz < 0) {
+      if (supportAt(run, b.x, b.y)) {
+        b.z = R; b.vz = 0; b.air = false;
+        const sp = Math.hypot(b.vx, b.vy);
+        if (sp > 7) { b.vx *= 7 / sp; b.vy *= 7 / sp; }
+        ev('land');
+      } else if (b.z < R - 0.35) {
+        b.air = false; b.falling = true; b.fallT = 0; run.falls++;
+        ev('fall');
+      }
+    }
+    return;
+  }
+
   const under = supportAt(run, b.x, b.y);
   if (under) {
-    if (under.m) { b.x += under.dx; b.y += under.dy; }
     if (under.push) { b.x += under.push[0] * dt; b.y += under.push[1] * dt; }
     if (under.kind === 'crumble' && under.touch == null) { under.touch = run.clock; ev('crack'); }
   }
   const S = SURF[under?.kind] || SURF.normal;
-  if (run.state !== 'play') ix = iy = 0;
   const pushing = ix || iy;
-  if (pushing) run.started = true;
   b.vx += ix * S.acc * dt;
   b.vy += iy * S.acc * dt;
   const k = pushing ? S.kp : S.ki;
@@ -330,6 +281,17 @@ export function stepRun(run, ix, iy, dt, ev = () => {}) {
     }
   }
   run.boostT -= dt;
+  for (const s of track.springs) {
+    if (inPoly(s.pts, b.x, b.y)) {
+      // jump: up, and forward just far enough to land on the other side
+      const sp = s.dist / ((2 * JUMP) / G);
+      b.air = true; b.vz = JUMP; b.z = R + 0.01;
+      b.vx = s.dir[0] * sp; b.vy = s.dir[1] * sp;
+      s.hit = run.clock;
+      ev('spring');
+      return;
+    }
+  }
   const top = run.boostT > 0 ? BOOST : S.max, sp = Math.hypot(b.vx, b.vy);
   if (sp > top) {
     const f = 1 - Math.min(1, (run.boostT > 0 ? 1 : 3) * dt) * (1 - top / sp);
@@ -338,29 +300,54 @@ export function stepRun(run, ix, iy, dt, ev = () => {}) {
   b.mx = b.vx * dt; b.my = b.vy * dt;
   b.x += b.mx; b.y += b.my;
 
+  for (const q of track.bumpers) {
+    const dx = b.x - q.x, dy = b.y - q.y, d = Math.hypot(dx, dy), min = q.r + R;
+    if (d < min && d > 1e-6) {
+      const nx = dx / d, ny = dy / d;
+      b.x = q.x + nx * min; b.y = q.y + ny * min;
+      const vn = b.vx * nx + b.vy * ny;
+      if (vn < 0) { b.vx -= 2 * vn * nx; b.vy -= 2 * vn * ny; }
+      const out = b.vx * nx + b.vy * ny;
+      if (out < BOUNCE) { b.vx += (BOUNCE - out) * nx; b.vy += (BOUNCE - out) * ny; }
+      if (!(run.clock - q.hit < 0.15)) ev('bump');
+      q.hit = run.clock;
+    }
+  }
+  for (const q of track.portals) {
+    if (run.zapT <= 0 && Math.hypot(q.x - b.x, q.y - b.y) < 0.9) {
+      const s2 = Math.max(3, Math.hypot(b.vx, b.vy));
+      b.x = q.to[0]; b.y = q.to[1];
+      b.vx = q.dir[0] * s2; b.vy = q.dir[1] * s2;
+      run.zapT = 0.5; q.hit = run.clock;
+      b.pop = 0.3;
+      ev('zap');
+      break;
+    }
+  }
+
   if (!supportAt(run, b.x, b.y)) {
-    b.falling = true; b.vz = 0; b.fallT = 0;
+    b.falling = true; b.vz = 0; b.fallT = 0; run.falls++;
     ev('fall');
     return;
   }
-  def.stars.forEach((s, i) => {
-    if (!run.got[i] && Math.hypot(s[0] - b.x, s[1] - b.y) < 1.0) { run.got[i] = true; ev('star'); }
-  });
-  for (const kk of def.keys || []) {
-    if (!run.keys.has(kk.id) && Math.hypot(kk.x - b.x, kk.y - b.y) < 1.1) { run.keys.add(kk.id); run.keyAt[kk.id] = run.clock; ev('key'); }
+  for (const q of track.buttons) {
+    const d = Math.hypot(q.x - b.x, q.y - b.y);
+    if (d < 0.9 && !q.down) { q.down = true; run.sw[q.id] = !run.sw[q.id]; q.hit = run.clock; ev('click'); }
+    else if (d > 1.4) q.down = false;
   }
+  collect(run, ev);
   def.checks.forEach((c, i) => {
-    if (i > run.checkAt && Math.hypot(c[0] - b.x, c[1] - b.y) < 2.2) { run.checkAt = i; ev('check'); }
+    if (i > run.checkAt && Math.hypot(c[0] - b.x, c[1] - b.y) < 2.2) { run.checkAt = i; run.swAt = { ...run.sw }; ev('check'); }
   });
   if (run.state === 'play' && b.y >= def.finish && inPoly(track.last.pts, b.x, b.y)) { run.state = 'won'; ev('finish'); }
 }
 
-export const medalFor = (def, t) => (t == null ? 0 : t <= def.medals[0] ? 3 : t <= def.medals[1] ? 2 : 1);
+export const medalFor = (def, t) => (t == null || !def.medals?.[0] ? 0 : t <= def.medals[0] ? 3 : t <= def.medals[1] ? 2 : 1);
 const MEDAL = ['', '🥉', '🥈', '🥇'];
 
 /* ---------- the game on screen ---------- */
 export function rollGame(k) {
-  const { app, say, onCleanup, soloShell, playHref } = k;
+  const { app, say, onCleanup, soloShell, playHref, live, others = () => [], esc = (s) => String(s) } = k;
 
   return function roll(kid) {
     const KEY = `stickerBoard.roll.${kid.id}`;
@@ -371,9 +358,15 @@ export function rollGame(k) {
         return {};
       }
     };
-    const saved = load(); // { best: {trackId: seconds}, ghost: {trackId: [x,y,z,...]}, ball, world, ghostOn }
+    // { best: {trackId: seconds}, ghost: {trackId: [x,y,z,...]}, allStars: {trackId: true}, dice: n,
+    //   daily: {date, best}, ball, hat, trail, sky, world, level, ghostOn, picked }
+    const saved = load();
     saved.best = saved.best || {};
     saved.ghost = saved.ghost || {};
+    saved.allStars = saved.allStars || {};
+    saved.dice = saved.dice || 0;
+    // an iPad already in use keeps its own choices (only a fresh iPad takes them from the backup)
+    if (saved.picked == null) saved.picked = !!saved.ball || Object.keys(saved.best).length > 0;
     const OLD_ORDER = ['sunny', 'zigzag', 'islands']; // best times were saved by position before there were more tracks
     for (const [i, id] of OLD_ORDER.entries()) if (saved.best[i] != null) { saved.best[id] ??= saved.best[i]; delete saved.best[i]; }
     const keep = () => {
@@ -385,10 +378,71 @@ export function rollGame(k) {
       }
     };
     const points = () => TRACKS.reduce((n, t) => n + medalFor(t, saved.best[t.id]), 0);
-    const unlocked = (id) => id.startsWith('#') || (STYLES.find((s) => s.id === id)?.need ?? 99) <= points();
-    let ballStyle = saved.ball && unlocked(saved.ball) ? saved.ball : COLORS[0];
-    let world = saved.world || 1;
+    const counts = () => ({ pts: points(), stars: Object.keys(saved.allStars).length, dice: saved.dice });
+    const isOpen = (item) => !item.need || counts()[item.by] >= item.need;
+    const styleOpen = (id) => id.startsWith('#') || isOpen(STYLES.find((s) => s.id === id) || { need: 999, by: 'pts' });
+    if (!saved.ball || !styleOpen(saved.ball)) saved.ball = COLORS[0];
+    for (const [key, list] of [['hat', HATS], ['trail', TRAILS], ['sky', SKIES]]) {
+      const it = list.find((x) => x.id === saved[key]);
+      if (!it || !isOpen(it)) saved[key] = '';
+    }
+    let world = saved.world ?? 1;
     if (saved.ghostOn == null) saved.ghostOn = true;
+    let state = 'menu';
+
+    /* ---------- backup to Firebase (only adds: best times only ever get better) ---------- */
+    const BK = `roll-${kid.id}`;
+    let heard = false, pending = false;
+    const pack = () => ({
+      best: saved.best, allStars: saved.allStars, dice: saved.dice, daily: saved.daily || null,
+      picks: { ball: saved.ball, hat: saved.hat, trail: saved.trail, sky: saved.sky }, at: Date.now(),
+    });
+    function absorb(rec) {
+      let changed = false, missing = false;
+      const best = rec.best || {}, stars = rec.allStars || {};
+      for (const [id, t] of Object.entries(best)) if (typeof t === 'number' && (saved.best[id] == null || t < saved.best[id])) { saved.best[id] = t; changed = true; }
+      for (const id of Object.keys(stars)) if (!saved.allStars[id]) { saved.allStars[id] = true; changed = true; }
+      if ((rec.dice || 0) > saved.dice) { saved.dice = rec.dice; changed = true; }
+      const d = rec.daily;
+      if (d?.date && (!saved.daily || d.date > saved.daily.date || (d.date === saved.daily.date && d.best < saved.daily.best))) { saved.daily = d; changed = true; }
+      if (rec.picks && !saved.picked) {
+        // a fresh iPad: bring back the ball they had picked
+        Object.assign(saved, { ball: rec.picks.ball || saved.ball, hat: rec.picks.hat || '', trail: rec.picks.trail || '', sky: rec.picks.sky || '' });
+        saved.picked = true;
+        changed = true;
+      }
+      // does the backup lack anything this iPad has?
+      for (const [id, t] of Object.entries(saved.best)) if (!(best[id] <= t)) missing = true;
+      for (const id of Object.keys(saved.allStars)) if (!stars[id]) missing = true;
+      if (saved.dice > (rec.dice || 0)) missing = true;
+      if (saved.daily && (saved.daily.date !== d?.date || saved.daily.best !== d?.best)) missing = true;
+      return { changed, missing };
+    }
+    function backup() {
+      if (!live?.shared) return;
+      if (!heard) { pending = true; return; } // wait until we've heard the backup, so we never write over it
+      live.reset(BK, pack()).catch(() => {});
+    }
+    if (live?.shared) {
+      const stop = live.watch(BK, (rec) => {
+        heard = true;
+        const { changed, missing } = absorb(rec || {});
+        if (changed) { keep(); if (state === 'menu') renderMenu(); }
+        if (missing || pending) { pending = false; backup(); }
+      }, () => {});
+      onCleanup(() => stop?.());
+    }
+    // Brothers' and sisters' times on today's track (from their backups).
+    const sibs = {};
+    if (live?.shared) {
+      for (const o of others(kid)) {
+        const stop = live.watch(`roll-${o.id}`, (rec) => {
+          sibs[o.id] = { name: o.name, daily: rec?.daily };
+          if (state === 'menu' && world === 0) renderMenu();
+        }, () => {});
+        onCleanup(() => stop?.());
+      }
+    }
 
     app.innerHTML = soloShell(
       kid,
@@ -412,10 +466,17 @@ export function rollGame(k) {
             <h2>Roll Along</h2>
             <p class="roll-sub">Roll to the finish line without falling off!</p>
             <div class="roll-points" data-r="points"></div>
-            <div class="roll-label">Pick your ball</div>
-            <div class="roll-balls" data-r="balls"></div>
+            <button class="roll-mine" data-r="mine"></button>
             <div class="roll-worlds" data-r="worlds"></div>
-            <div class="roll-tracks" data-r="tracks"></div>
+            <div data-r="tracks"></div>
+          </div>
+        </div>
+        <div class="roll-screen hidden" data-r="dressScreen">
+          <div class="roll-panel">
+            <button class="roll-round roll-back" data-r="dressBack" aria-label="Done">‹</button>
+            <h2>My Ball</h2>
+            <div data-r="dress"></div>
+            <div class="roll-row"><button class="roll-big" data-r="dressDone">Done ✓</button></div>
           </div>
         </div>
         <div class="roll-screen hidden" data-r="winScreen">
@@ -470,8 +531,12 @@ export function rollGame(k) {
       win: () => [523, 659, 784, 1047].forEach((f, i) => tone(f, 0.25, 'triangle', 0.14, 0, i * 0.12)),
       respawn: () => tone(400, 0.12, 'sine', 0.1, 800),
       crack: () => tone(180, 0.08, 'square', 0.04, 120),
-      crumble: () => {},
       key: () => [784, 988, 1175, 1568].forEach((f, i) => tone(f, 0.15, 'triangle', 0.12, 0, i * 0.07)),
+      spring: () => tone(220, 0.35, 'sine', 0.18, 880),
+      land: () => tone(140, 0.12, 'sine', 0.14, 90),
+      bump: () => tone(660, 0.12, 'square', 0.06, 990),
+      zap: () => { tone(1200, 0.3, 'sine', 0.1, 300); tone(400, 0.3, 'triangle', 0.08, 1600, 0.05); },
+      click: () => { tone(900, 0.06, 'square', 0.06); tone(1300, 0.1, 'triangle', 0.1, 0, 0.06); },
     };
     onCleanup(() => { try { ac?.close(); } catch {} });
 
@@ -535,16 +600,17 @@ export function rollGame(k) {
       };
       return cut(cut(pts, (y) => y >= lo, lo), (y) => y <= hi, hi);
     }
-    const flat = (x0, y0, x1, y1, z = 0) => [[x0, y0, z], [x1, y0, z], [x1, y1, z], [x0, y1, z]];
     function shade(hex, a) {
-      const n = parseInt(hex.slice(1), 16);
+      const n = parseInt(hex.slice(1, 7), 16);
       const f = (v) => Math.round(Math.min(255, v * a)).toString(16).padStart(2, '0');
       return '#' + f(n >> 16) + f((n >> 8) & 255) + f(n & 255);
     }
+    const circle = (x, y, r, z, n = 16) => Array.from({ length: n }, (_, j) => [x + Math.cos((j / n) * Math.PI * 2) * r, y + Math.sin((j / n) * Math.PI * 2) * r, z]);
 
     /* ---------- game state ---------- */
-    let track = null, run = null, ti = 0, state = 'menu', hintShown = false;
-    let spots = [], trail = [], confetti = [], rec = [], recT = 0, ghost = null;
+    let track = null, run = null, ti = 0, hintShown = false, mode = 'track'; // mode: track | surprise | daily
+    let surpriseLevel = saved.level || 2;
+    let spots = [], trail = [], confetti = [], rec = [], recT = 0, ghost = null, trailT = 0;
     const input = { id: null, ox: 0, oy: 0, x: 0, y: 0 };
     let menuClock = 0;
 
@@ -556,35 +622,50 @@ export function rollGame(k) {
       }
       return out;
     }
-    const spotCount = () => ({ galaxy: 14, disco: 16, planet: 5, smiley: 1 }[ballStyle] || 6);
+    const spotCount = () => ({ galaxy: 14, disco: 16, planet: 5, smiley: 1 }[saved.ball] || 6);
 
-    function startTrack(i) {
-      ti = i;
-      track = buildTrack(TRACKS[i]);
+    function begin(def) {
+      track = buildTrack(def);
       run = newRun(track);
       spots = fib(spotCount());
       trail = []; confetti = []; rec = []; recT = 0;
-      const g = saved.ghost[track.def.id];
+      const g = mode === 'track' ? saved.ghost[def.id] : null;
       ghost = g && g.length > 5 ? g : null;
       cam.x = run.ball.x;
       cam.y = run.ball.y - 7.5;
       state = 'play';
-      show($('menuScreen'), false);
-      show($('winScreen'), false);
+      for (const n of ['menuScreen', 'winScreen', 'dressScreen']) show($(n), false);
       show(hud, true);
       show($('ghostBtn'), !!ghost);
       $('ghostBtn').style.opacity = saved.ghostOn ? 1 : 0.45;
-      show($('keys'), !!(track.def.keys || []).length);
+      show($('keys'), !!(def.keys || []).length);
       show(hintEl, true);
       hintEl.style.opacity = 1;
       hintShown = true;
       input.id = null;
       input.x = input.y = 0;
       updateHud();
-      const def = track.def;
+    }
+    function startTrack(i) {
+      ti = i;
+      mode = 'track';
+      const def = TRACKS[i];
+      begin(def);
       if (def.id === 'sunny' && !saved.best.sunny) say('Put your finger down and slide it the way you want to roll!');
       else if (def.tip && !saved.best[def.id]) say(`${def.name}. ${def.tip}`);
       else say(ghost && saved.ghostOn ? `${def.name}. Race your ghost!` : def.name);
+    }
+    let surpriseDef = null;
+    function startSurprise(again) {
+      mode = 'surprise';
+      if (!again || !surpriseDef) surpriseDef = surprise(Math.floor(Math.random() * 1e9), surpriseLevel);
+      begin(surpriseDef);
+      say(again ? surpriseDef.name : `Surprise! ${surpriseDef.name}`);
+    }
+    function startDaily() {
+      mode = 'daily';
+      begin(dailyTrack());
+      say("Today's track!");
     }
     const onEvent = (name) => {
       sfx[name]?.();
@@ -594,17 +675,32 @@ export function rollGame(k) {
     };
 
     /* ---------- drawing ---------- */
+    const sky = () => SKIES.find((s) => s.id === saved.sky) || SKIES[0];
     function drawSky() {
-      const hz = CY - Math.tan(PITCH) * F;
+      const hz = CY - Math.tan(PITCH) * F, S = sky();
       const g = ctx.createLinearGradient(0, 0, 0, H);
-      const W2 = track?.def.world === 2;
-      g.addColorStop(0, W2 ? '#7aa7ff' : '#5fb8ff');
-      g.addColorStop(Math.max(0.01, Math.min(0.9, hz / H)), W2 ? '#e3e9ff' : '#cdeeff');
-      g.addColorStop(1, W2 ? '#a9bdf2' : '#8ec9f2');
+      g.addColorStop(0, S.top);
+      g.addColorStop(Math.max(0.01, Math.min(0.9, hz / H)), S.mid);
+      g.addColorStop(1, S.low);
       ctx.fillStyle = g;
       ctx.fillRect(0, 0, W, H);
       const clock = run ? run.clock : menuClock;
-      ctx.fillStyle = '#ffffffcc';
+      if (S.stars) {
+        for (let i = 0; i < 70; i++) {
+          const x = (((i * 137.5 - cam.x * 2) % W) + W) % W, y = (i * 89.3) % (H * 0.95);
+          ctx.fillStyle = `rgba(255,255,255,${0.35 + 0.4 * Math.abs(Math.sin(clock * 1.5 + i))})`;
+          ctx.fillRect(x, y, i % 5 ? 2 : 3, i % 5 ? 2 : 3);
+        }
+      }
+      if (S.planets) {
+        ctx.fillStyle = '#ffb36b';
+        ctx.beginPath(); ctx.arc(W * 0.82 - cam.x, hz - 70, 36, 0, 7); ctx.fill();
+        ctx.strokeStyle = '#ffe0b8'; ctx.lineWidth = 5;
+        ctx.beginPath(); ctx.ellipse(W * 0.82 - cam.x, hz - 70, 60, 14, -0.3, 0, 7); ctx.stroke();
+        ctx.fillStyle = '#7fd0ff';
+        ctx.beginPath(); ctx.arc(W * 0.15 - cam.x * 0.5, hz - 140, 16, 0, 7); ctx.fill();
+      }
+      ctx.fillStyle = S.cloud + 'cc';
       for (let i = 0; i < 6; i++) {
         const cx = (((i * 260 + clock * 8 - cam.x * 3) % (W + 300)) + W + 300) % (W + 300) - 150;
         const cy = hz - 24 - (i % 3) * 22, s = 0.8 + (i % 2) * 0.4;
@@ -614,7 +710,7 @@ export function rollGame(k) {
         ctx.ellipse(cx - 28 * s, cy - 4 * s, 26 * s, 13 * s, 0, 0, 7);
         ctx.fill();
       }
-      ctx.fillStyle = '#ffffff55';
+      ctx.fillStyle = S.cloud + '55';
       const span = H - hz + 120;
       for (let i = 0; i < 8; i++) {
         const cx = (((i * 190 - cam.x * 6 + clock * 5) % (W + 260)) + W + 260) % (W + 260) - 130;
@@ -622,6 +718,13 @@ export function rollGame(k) {
         ctx.beginPath();
         ctx.ellipse(cx, cy, 70, 18, 0, 0, 7);
         ctx.fill();
+      }
+      if (S.bubbles) {
+        ctx.strokeStyle = '#ffffff88'; ctx.lineWidth = 2;
+        for (let i = 0; i < 14; i++) {
+          const x = (((i * 173 - cam.x * 4) % W) + W) % W, y = H - ((clock * 30 + i * 97) % (H + 40));
+          ctx.beginPath(); ctx.arc(x + Math.sin(clock + i) * 8, y, 4 + (i % 4) * 2, 0, 7); ctx.stroke();
+        }
       }
     }
 
@@ -632,8 +735,18 @@ export function rollGame(k) {
       crumble: ['#e8c08c', '#dcb37e', '#a8794a'],
       gate: ['#c98d4b', '#bb7f40', '#8a5a2b'],
       mover: ['#ffd66b', '#ffe08f', '#c9a24a'],
+      blink: ['#fff59e', '#fff176', '#c9b84a'],
+      spin: ['#ff8fb1', '#ffffff', '#c45a7c'],
     };
-    // Where a piece is drawn right now: moving islands move, crumbled tiles drop, new bridges rise.
+    const swColor = (id) => SWITCH_COLORS[(+String(id).replace(/\D/g, '') || 0) % SWITCH_COLORS.length];
+    function lookOf(p) {
+      if (p.sw) { const c = swColor(p.sw.id); return [c, shade(c, 1.12), shade(c, 0.7)]; }
+      if (p.m) return LOOK.mover;
+      if (p.spin) return LOOK.spin;
+      if (p.blink) return LOOK.blink;
+      return LOOK[p.gate ? 'gate' : p.kind] || [track.def.top, track.def.top2, track.def.side];
+    }
+    // How high a piece is drawn right now (null: not drawn; 'ghost': a dotted outline of a bridge that isn't there).
     function pieceZ(p) {
       if (p.gone != null) { const t = run.clock - p.gone; return t > 1.2 ? null : -(t * t) * 9; }
       if (p.gate) {
@@ -641,33 +754,50 @@ export function rollGame(k) {
         const t = run.clock - run.keyAt[p.gate];
         return t < 0.6 ? -2 * (1 - t / 0.6) ** 2 : 0;
       }
-      if (p.touch != null) return 0;
+      if (p.sw && !isSolid(run, p)) return 'ghost';
+      if (p.blink && blinkLeft(run, p) < 0) return 'ghost';
       return 0;
     }
     function drawPieceSides(p, z, shake) {
-      const top = p.m ? LOOK.mover : LOOK[p.gate ? 'gate' : p.kind];
-      const side = top ? top[2] : track.def.side, dark = shade(side, 0.82);
-      for (const [i, nx, ny] of p.sides) {
-        const a = p.pts[i], b = p.pts[(i + 1) % p.pts.length];
-        const ax = a[0] + p.ox + shake, ay = a[1] + p.oy, bx = b[0] + p.ox + shake, by = b[1] + p.oy;
+      const L = lookOf(p), side = L[2], dark = shade(side, 0.82), n = p.pts.length;
+      for (const i of p.sides) {
+        const [ax0, ay] = wpt(p, p.pts[i]), [bx0, by] = wpt(p, p.pts[(i + 1) % n]);
+        const ax = ax0 + shake, bx = bx0 + shake, Lg = Math.hypot(bx - ax, by - ay) || 1;
+        const nx = (by - ay) / Lg, ny = -(bx - ax) / Lg;
         if ((cam.x - ax) * nx + (cam.y - ay) * ny <= 0) continue;
         poly([[ax, ay, z], [bx, by, z], [bx, by, z - T], [ax, ay, z - T]], ny < -0.6 ? side : dark);
       }
     }
     function drawPieceTop(p, z, shake, near, far) {
-      const pts = p.pts.map((q) => [q[0] + p.ox + shake, q[1] + p.oy]);
-      const look = p.m ? LOOK.mover : LOOK[p.gate ? 'gate' : p.kind];
-      const c1 = look ? look[0] : track.def.top, c2 = look ? look[1] : track.def.top2;
-      const y0 = Math.max(p.box[1] + p.oy, near - 1), y1 = Math.min(p.box[3] + p.oy, far);
+      const pts = p.pts.map((q) => { const w = wpt(p, q); return [w[0] + shake, w[1]]; });
+      const [c1, c2] = lookOf(p);
+      const clock = run.clock;
+      if (p.blink && blinkLeft(run, p) < 0.7 && Math.floor(clock * 8) % 2) {
+        poly(pts.map((q) => [q[0], q[1], z]), '#ffffffaa');
+        return;
+      }
+      if (p.spin) {
+        const c = p.c;
+        for (let i = 0; i < pts.length; i++) {
+          const a = pts[i], b = pts[(i + 1) % pts.length];
+          poly([[c[0], c[1], z], [a[0], a[1], z], [b[0], b[1], z]], Math.floor(i / 3) % 2 ? c1 : c2);
+        }
+        poly(circle(c[0], c[1], 0.9, z + 0.01, 12), '#ffd23f');
+        return;
+      }
+      if (p.m || p.sw) {
+        poly(pts.map((q) => [q[0], q[1], z]), c1);
+        return;
+      }
+      const y0 = Math.max(Math.min(...pts.map((q) => q[1])), near - 1), y1 = Math.min(Math.max(...pts.map((q) => q[1])), far);
       for (let yy = Math.floor(y0 / 2) * 2; yy < y1; yy += 2) {
         const part = clipY(pts, yy, yy + 2);
         if (part.length >= 3) poly(part.map((q) => [q[0], q[1], z]), Math.floor(yy / 2) % 2 ? c1 : c2);
       }
-      const clock = run.clock;
       if (p.kind === 'conv') {
         // moving arrows show which way the belt pushes
         const [px, py] = p.push, L = Math.hypot(px, py), ux = px / L, uy = py / L, b = p.box;
-        const cx = (b[0] + b[2]) / 2 + p.ox, cy = (b[1] + b[3]) / 2 + p.oy, len = Math.abs(ux) > 0.5 ? b[2] - b[0] : b[3] - b[1];
+        const cx = (b[0] + b[2]) / 2, cy = (b[1] + b[3]) / 2, len = Math.abs(ux) > 0.5 ? b[2] - b[0] : b[3] - b[1];
         const wide = Math.abs(ux) > 0.5 ? b[3] - b[1] : b[2] - b[0];
         for (let s = -len / 2 + ((clock * L * 0.6) % 1.6); s < len / 2 - 0.5; s += 1.6) {
           const ax = cx + ux * s, ay = cy + uy * s, w = Math.min(1.2, wide * 0.3);
@@ -681,7 +811,7 @@ export function rollGame(k) {
           if (inPoly(p.pts, gx, gy)) poly([[gx - 0.5, gy - 0.1, z + 0.01], [gx + 0.5, gy + 0.1, z + 0.01], [gx + 0.4, gy + 0.25, z + 0.01]], '#ffffffcc');
         }
       } else if (p.kind === 'crumble') {
-        const b = p.box, cx = (b[0] + b[2]) / 2 + p.ox + shake, cy = (b[1] + b[3]) / 2 + p.oy;
+        const b = p.box, cx = (b[0] + b[2]) / 2 + shake, cy = (b[1] + b[3]) / 2;
         poly([[cx - 0.5, cy - 0.4, z + 0.01], [cx + 0.05, cy + 0.05, z + 0.01], [cx + 0.45, cy - 0.2, z + 0.01], [cx + 0.05, cy + 0.15, z + 0.01]], '#a8794a');
       } else if (p.kind === 'mud') {
         const b = p.box;
@@ -693,30 +823,85 @@ export function rollGame(k) {
         }
       }
     }
-    function drawLockedGate(p) {
-      poly(p.pts.map((q) => [q[0], q[1], 0]), '#ffffff2e', '#ffffffcc');
+    function drawGhostPiece(p) {
+      const c = p.sw ? swColor(p.sw.id) : '#ffffff';
+      poly(p.pts.map((q) => { const w = wpt(p, q); return [w[0], w[1], 0]; }), c + '2e', c + 'cc');
     }
-    function drawFlat2(pts, z, fill) { poly(pts.map((q) => [q[0], q[1], z]), fill); }
+    const flat = (pts, z, fill) => poly(pts.map((q) => [q[0], q[1], z]), fill);
+    function drawSpring(s) {
+      const up = run.clock - (s.hit ?? -9) < 0.25 ? 0.35 : 0.04;
+      flat(s.pts, 0.01, '#2e9e4f');
+      const xs = s.pts.map((v) => v[0]), ys = s.pts.map((v) => v[1]);
+      const x0 = Math.min(...xs) + 0.25, x1 = Math.max(...xs) - 0.25, y0 = Math.min(...ys) + 0.2, y1 = Math.max(...ys) - 0.2;
+      poly([[x0, y0, up], [x1, y0, up], [x1, y1, up], [x0, y1, up]], '#7ee081');
+      const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2;
+      poly([[cx - 0.7, cy - 0.3, up + 0.01], [cx, cy + 0.4, up + 0.01], [cx + 0.7, cy - 0.3, up + 0.01], [cx + 0.7, cy, up + 0.01], [cx, cy + 0.7, up + 0.01], [cx - 0.7, cy, up + 0.01]], '#ffffff');
+    }
+    function drawBumper(q) {
+      const hit = run.clock - (q.hit ?? -9), r = q.r * (hit < 0.2 ? 1.25 - hit : 1), h = 0.9, n = 14;
+      const ring = circle(q.x, q.y, r, 0, n);
+      for (let i = 0; i < n; i++) {
+        const a = ring[i], b = ring[(i + 1) % n], nx = Math.cos(((i + 0.5) / n) * Math.PI * 2), ny = Math.sin(((i + 0.5) / n) * Math.PI * 2);
+        if ((cam.x - a[0]) * nx + (cam.y - a[1]) * ny <= 0) continue;
+        poly([[a[0], a[1], 0], [b[0], b[1], 0], [b[0], b[1], h], [a[0], a[1], h]], i % 2 ? '#e0307a' : '#c4246a');
+      }
+      poly(circle(q.x, q.y, r, h, n), hit < 0.2 ? '#fff3a0' : '#ff7ab8');
+      poly(circle(q.x, q.y, r * 0.5, h + 0.01, n), '#ffffff');
+    }
+    function drawPortal(q) {
+      const t = run.clock;
+      for (let j = 0; j < 3; j++) {
+        const rr = 0.95 - j * 0.28, n = 18, pts = [];
+        for (let i = 0; i < n; i++) {
+          const a = (i / n) * Math.PI * 2;
+          const w = rr * (1 + 0.12 * Math.sin(a * 3 + t * 6 * (j % 2 ? -1 : 1)));
+          pts.push([q.x + Math.cos(a) * w, q.y + Math.sin(a) * w, 0.02 + j * 0.01]);
+        }
+        poly(pts, ['#5b2bd6', '#9d6bff', '#e3d4ff'][j]);
+      }
+      // where it comes out
+      poly(circle(q.to[0], q.to[1], 0.9, 0.02, 16), '#9d6bff88');
+      poly(circle(q.to[0], q.to[1], 0.55, 0.03, 16), '#e3d4ff88');
+    }
+    function drawButton(q) {
+      const c = swColor(q.id), on = !!run.sw[q.id], z = on ? 0.03 : 0.14;
+      poly(circle(q.x, q.y, 0.85, 0.02, 16), '#ffffffcc');
+      poly(circle(q.x, q.y, 0.65, z, 16), on ? shade(c, 0.75) : c);
+    }
+    function drawWind(w) {
+      const xs = w.pts.map((v) => v[0]), ys = w.pts.map((v) => v[1]);
+      const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
+      const [px, py] = w.push, L = Math.hypot(px, py), ux = px / L, uy = py / L, span = x1 - x0;
+      ctx.globalAlpha = 0.85;
+      for (let i = 0; i < 9; i++) {
+        const y = y0 + ((i * 0.618) % 1) * (y1 - y0), off = (((run.clock * 6 + i * 2.3) % span) + span) % span;
+        const x = ux > 0 ? x0 + off : x1 - off, len = 1.4;
+        poly([[x, y, 0.5], [x + ux * len, y + uy * len, 0.5], [x + ux * len, y + uy * len + 0.18, 0.5], [x, y + 0.18, 0.5]], '#ffffff');
+        poly([[x + ux * len, y + uy * len - 0.12, 0.5], [x + ux * (len + 0.45), y + uy * len + 0.09, 0.5], [x + ux * len, y + uy * len + 0.3, 0.5]], '#ffffff');
+      }
+      ctx.globalAlpha = 1;
+    }
 
     /* ---------- the ball ---------- */
     function ballBase(style) {
       if (style.startsWith('#')) return style;
-      return STYLES.find((s) => s.id === style)?.bg.startsWith('#') ? STYLES.find((s) => s.id === style).bg : '#ff5f5f';
+      const s = STYLES.find((q) => q.id === style);
+      return s?.bg.startsWith('#') ? s.bg : '#ff5f5f';
     }
     function drawBall(x, y, z, o = {}) {
       const c = toCam(x, y, z);
       if (c[2] < 0.5) return;
       const [sx, sy] = scr(c), rp = ((R * F) / c[2]) * (o.pop ?? 1) ** 0.8;
       if (rp < 0.5) return;
-      if (o.shadow) {
-        const [gx, gy] = scr(toCam(x, y, 0.01));
-        ctx.fillStyle = '#00000038';
+      if (o.shadow && run && supportAt(run, x, y)) {
+        const [gx, gy] = scr(toCam(x, y, 0.01)), h = Math.max(0, z - R), f = 1 / (1 + h * 0.5);
+        ctx.fillStyle = `rgba(0,0,0,${0.22 * f})`;
         ctx.beginPath();
-        ctx.ellipse(gx, gy, rp * 0.95, rp * 0.35, 0, 0, 7);
+        ctx.ellipse(gx, gy, rp * 0.95 * f, rp * 0.35 * f, 0, 0, 7);
         ctx.fill();
       }
       ctx.globalAlpha = o.alpha ?? 1;
-      const style = o.style || ballStyle;
+      const style = o.style || saved.ball;
       if (o.ghost) {
         ctx.fillStyle = '#ffffff';
         ctx.beginPath(); ctx.arc(sx, sy, rp, 0, 7); ctx.fill();
@@ -785,10 +970,18 @@ export function rollGame(k) {
       }
       ctx.fillStyle = '#ffffff88';
       ctx.beginPath(); ctx.ellipse(sx - rp * 0.38, sy - rp * 0.45, rp * 0.22, rp * 0.13, -0.6, 0, 7); ctx.fill();
+      // the hat stays on top while the ball rolls underneath
+      const hat = HATS.find((h) => h.id && h.id === saved.hat);
+      if (hat) {
+        ctx.font = `${Math.round(rp * 1.6)}px system-ui, sans-serif`;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'bottom';
+        ctx.fillText(hat.em, sx, sy - rp * 0.5);
+      }
       ctx.globalAlpha = 1;
     }
-    function drawStar(x, y, i) {
-      const c = toCam(x, y, 0.75 + Math.sin(run.clock * 3 + i) * 0.12);
+    function drawStar(x, y, i, z0 = 0.75) {
+      const c = toCam(x, y, z0 + Math.sin(run.clock * 3 + i) * 0.12);
       if (c[2] < 0.6) return;
       const [sx, sy] = scr(c), r = (0.42 * F) / c[2], turn = Math.cos(run.clock * 2.5 + i);
       ctx.save();
@@ -820,11 +1013,7 @@ export function rollGame(k) {
       ctx.fillText('🔑', 0, 0);
       ctx.restore();
     }
-    function ring(x, y, rad, fill) {
-      const pts = [];
-      for (let j = 0; j < 16; j++) { const a = (j / 16) * Math.PI * 2; pts.push([x + Math.cos(a) * rad, y + Math.sin(a) * rad, 0.01]); }
-      poly(pts, fill);
-    }
+    const ring = (x, y, rad, fill) => poly(circle(x, y, rad, 0.01), fill);
     function ghostAt(t) {
       if (!ghost) return null;
       const f = t / 0.15, i = Math.floor(f) * 3;
@@ -832,12 +1021,55 @@ export function rollGame(k) {
       const u = f - Math.floor(f), L = (k) => (ghost[i + k] * (1 - u) + ghost[i + 3 + k] * u) / 10;
       return { x: L(0), y: L(1), z: L(2) };
     }
+    // trails behind the ball
+    function addTrail(dt) {
+      const b = run.ball, kind = saved.ball === 'fire' ? 'fire' : saved.trail;
+      if (!kind || b.falling || Math.hypot(b.vx, b.vy) < 1) return;
+      trailT -= dt;
+      if (trailT > 0) return;
+      trailT = { fire: 0, comet: 0, rainbow: 0.02, sparkle: 0.05, bubbles: 0.09, hearts: 0.12 }[kind] ?? 0.05;
+      trail.push({ x: b.x + (Math.random() - 0.5) * 0.3, y: b.y + (Math.random() - 0.5) * 0.3, z: b.z + (Math.random() - 0.3) * 0.3, t: run.clock, kind, n: trail.length });
+    }
+    function drawTrail() {
+      const life = { fire: 0.45, comet: 0.6, rainbow: 0.7, sparkle: 0.8, bubbles: 1.2, hearts: 1.0 };
+      const rb = ['#ff5f5f', '#ffc93c', '#2ec27e', '#3fa7ff', '#8a5cff'];
+      for (const t of trail) {
+        const age = run.clock - t.t, L = life[t.kind] || 0.6, f = 1 - age / L;
+        if (f <= 0) continue;
+        const rise = t.kind === 'bubbles' ? age * 1.2 : t.kind === 'hearts' ? age * 0.8 : 0;
+        const c = toCam(t.x, t.y, t.z + rise);
+        if (c[2] < 0.5) continue;
+        const [sx, sy] = scr(c), u = (R * F) / c[2];
+        if (t.kind === 'fire' || t.kind === 'comet') {
+          ctx.fillStyle = t.kind === 'comet' ? `rgba(140,200,255,${0.55 * f})` : `rgba(255,${(120 + 100 * f) | 0},40,${0.5 * f})`;
+          ctx.beginPath(); ctx.arc(sx, sy, u * (0.3 + 0.6 * f), 0, 7); ctx.fill();
+        } else if (t.kind === 'rainbow') {
+          ctx.fillStyle = rb[t.n % 5] + Math.round(f * 200).toString(16).padStart(2, '0');
+          ctx.beginPath(); ctx.arc(sx, sy, u * 0.45, 0, 7); ctx.fill();
+        } else if (t.kind === 'sparkle') {
+          ctx.fillStyle = `rgba(255,240,150,${f})`;
+          const r2 = u * 0.25 * (0.5 + f);
+          ctx.beginPath(); ctx.moveTo(sx, sy - r2 * 2); ctx.lineTo(sx + r2 * 0.5, sy); ctx.lineTo(sx, sy + r2 * 2); ctx.lineTo(sx - r2 * 0.5, sy); ctx.fill();
+          ctx.beginPath(); ctx.moveTo(sx - r2 * 2, sy); ctx.lineTo(sx, sy + r2 * 0.5); ctx.lineTo(sx + r2 * 2, sy); ctx.lineTo(sx, sy - r2 * 0.5); ctx.fill();
+        } else if (t.kind === 'bubbles') {
+          ctx.strokeStyle = `rgba(255,255,255,${0.9 * f})`; ctx.lineWidth = 2;
+          ctx.beginPath(); ctx.arc(sx, sy, u * 0.3, 0, 7); ctx.stroke();
+        } else if (t.kind === 'hearts') {
+          ctx.globalAlpha = f;
+          ctx.font = `${Math.round(u * 0.8)}px system-ui, sans-serif`;
+          ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+          ctx.fillText('💖', sx, sy);
+          ctx.globalAlpha = 1;
+        }
+      }
+    }
 
     function draw() {
       drawSky();
       if (!track) return;
       const def = track.def, b = run.ball, near = cam.y + 0.3, far = cam.y + 90;
-      const vis = track.pieces.filter((p) => p.box[3] + p.oy > near - 2 && p.box[1] + p.oy < far).sort((p, q) => q.box[1] + q.oy - (p.box[1] + p.oy));
+      const yr = (p) => (p.spin ? [p.box[1], p.box[3]] : [p.box[1] + p.oy, p.box[3] + p.oy]);
+      const vis = track.pieces.filter((p) => { const [a, c] = yr(p); return c > near - 2 && a < far; }).sort((p, q) => yr(q)[0] - yr(p)[0]);
       if (b.falling) drawBall(b.x, b.y, b.z, { alpha: Math.max(0, 1 - b.fallT), pop: b.pop });
       const zs = new Map();
       for (const p of vis) {
@@ -857,12 +1089,12 @@ export function rollGame(k) {
       }
       for (const p of vis) {
         const [z, shake] = zs.get(p);
-        if (z === 'ghost') { drawLockedGate(p); continue; }
+        if (z === 'ghost') { drawGhostPiece(p); continue; }
         if (z === null || p.gone != null) continue;
         drawPieceTop(p, z, shake, near, far);
       }
       for (const q of track.boosts) {
-        drawFlat2(q.pts, 0.01, def.pad || '#ff8a3d');
+        flat(q.pts, 0.01, def.pad || '#ff8a3d');
         const xs = q.pts.map((v) => v[0]), ys = q.pts.map((v) => v[1]);
         const cx = (Math.min(...xs) + Math.max(...xs)) / 2, y0 = Math.min(...ys), y1 = Math.max(...ys);
         for (let j = 0; j < 3; j++) {
@@ -871,6 +1103,9 @@ export function rollGame(k) {
           poly([[cx - 0.9, y, 0.02], [cx, y + 0.6, 0.02], [cx + 0.9, y, 0.02], [cx + 0.9, y + 0.25, 0.02], [cx, y + 0.85, 0.02], [cx - 0.9, y + 0.25, 0.02]], '#fff3c4');
         }
       }
+      for (const s of track.springs) drawSpring(s);
+      for (const q of track.portals) drawPortal(q);
+      for (const q of track.buttons) drawButton(q);
       def.checks.forEach((c, i) => {
         if (!i) return;
         const hit = i <= run.checkAt;
@@ -881,19 +1116,15 @@ export function rollGame(k) {
       for (let r = 0; r < 2; r++)
         for (let x = fb[0], j = 0; x < fb[2] - 0.01; x += sz, j++) {
           const cell = clipY(track.last.pts, def.finish + r * sz, def.finish + (r + 1) * sz).map((q) => [Math.max(x, Math.min(x + sz, q[0])), q[1]]);
-          if (cell.length >= 3) drawFlat2(cell, 0.01, (j + r) % 2 ? '#222' : '#fff');
+          if (cell.length >= 3) flat(cell, 0.01, (j + r) % 2 ? '#222' : '#fff');
         }
-      // trail for the fire ball
-      for (const t of trail) {
-        const c = toCam(t.x, t.y, t.z);
-        if (c[2] < 0.5) continue;
-        const [sx, sy] = scr(c), life = 1 - (run.clock - t.t) / 0.45;
-        if (life <= 0) continue;
-        ctx.fillStyle = `rgba(255,${120 + 100 * life | 0},40,${0.5 * life})`;
-        ctx.beginPath(); ctx.arc(sx, sy, ((R * F) / c[2]) * (0.3 + 0.6 * life), 0, 7); ctx.fill();
-      }
-      // stars, keys, the ghost and the ball, far to near
-      const things = def.stars.map((s, i) => ({ y: s[1], draw: () => drawStar(s[0], s[1], i) })).filter((_, i) => !run.got[i]);
+      for (const w of track.winds) drawWind(w);
+      drawTrail();
+      // bumpers, stars, keys, the ghost and the ball, far to near
+      const things = [];
+      for (const q of track.bumpers) things.push({ y: q.y, draw: () => drawBumper(q) });
+      const air = new Set((def.air || []).map((a) => a.join()));
+      def.stars.forEach((s, i) => { if (!run.got[i]) things.push({ y: s[1], draw: () => drawStar(s[0], s[1], i, air.has(s.join()) ? 1.6 : 0.75) }); });
       (def.keys || []).forEach((kk, i) => { if (!run.keys.has(kk.id)) things.push({ y: kk.y, draw: () => drawKey(kk.x, kk.y, i) }); });
       const gp = saved.ghostOn && run.started ? ghostAt(run.time) : null;
       if (gp && state === 'play') things.push({ y: gp.y, draw: () => drawBall(gp.x, gp.y, gp.z, { ghost: true, alpha: gp.z < 0 ? 0.15 : 0.45 }) });
@@ -985,42 +1216,85 @@ export function rollGame(k) {
       const ks = track.def.keys || [];
       if (ks.length) $('keys').textContent = `🔑 ${run.keys.size}/${ks.length}`;
     }
+    const need = (it) => `${BY[it.by]}${it.need}`;
     function renderMenu() {
-      const pts = points();
-      $('points').innerHTML = `🏅 <b>${pts}</b> medal points <span>· 🥉 1 · 🥈 2 · 🥇 3 on each track</span>`;
-      $('balls').innerHTML =
-        COLORS.map((c) => `<button style="background:${c}" aria-label="Ball colour" aria-pressed="${c === ballStyle}" data-c="${c}"></button>`).join('') +
-        STYLES.map((s) =>
-          s.need <= pts
-            ? `<button style="background:${s.bg}" aria-label="${s.name} ball" aria-pressed="${s.id === ballStyle}" data-c="${s.id}"><span>${s.em}</span></button>`
-            : `<button class="locked" aria-label="${s.name} ball, locked" data-lock="${s.id}"><span>🔒</span><small>🏅${s.need}</small></button>`
-        ).join('');
+      const c = counts();
+      $('points').innerHTML = `🏅 <b>${c.pts}</b> <span>medal points</span> · ⭐ <b>${c.stars}</b> <span>star badges</span> · 🎲 <b>${c.dice}</b> <span>surprises</span>`;
+      const hat = HATS.find((h) => h.id && h.id === saved.hat);
+      const sk = SKIES.find((s) => s.id && s.id === saved.sky);
+      const tr = TRAILS.find((s) => s.id && s.id === saved.trail);
+      const bg = saved.ball.startsWith('#') ? saved.ball : STYLES.find((s) => s.id === saved.ball)?.bg || COLORS[0];
+      $('mine').innerHTML = `<span class="roll-mine-ball" style="background:${bg}">${hat ? `<i>${hat.em}</i>` : ''}</span><span><b>🎨 My Ball</b><small>${[tr?.em, sk?.em].filter(Boolean).join(' ') || 'Balls, hats, trails & skies'}</small></span>`;
       $('worlds').innerHTML = WORLDS.map((w) => {
         const list = TRACKS.filter((t) => t.world === w.n), got = list.reduce((n, t) => n + medalFor(t, saved.best[t.id]), 0);
         return `<button class="roll-world" aria-pressed="${w.n === world}" data-w="${w.n}">${w.em} ${w.name} <small>🏅 ${got}/${list.length * 3}</small></button>`;
-      }).join('');
-      $('tracks').innerHTML = TRACKS.map((t, i) => (t.world !== world ? '' : `<button class="roll-track" data-t="${i}">
+      }).join('') + `<button class="roll-world" aria-pressed="${world === 0}" data-w="0">🎲 Surprise</button>`;
+      if (world === 0) {
+        const today = dayKey(), mine = saved.daily?.date === today ? saved.daily.best : null;
+        const sib = Object.values(sibs).filter((s) => s.daily?.date === today).map((s) => `${esc(s.name)} ${fmt(s.daily.best)}`);
+        $('tracks').innerHTML = `
+          <button class="roll-track roll-daily" data-daily="1">
+            <span class="roll-em" style="background:#fff0c2">📅</span>
+            <span><b>Track of the Day</b><small>A new track every day, the same for everyone</small>
+              ${sib.length ? `<small class="roll-sibs">🏁 ${sib.join(' · ')}</small>` : ''}</span>
+            <span class="roll-best">${mine != null ? `Today: ${fmt(mine)}` : ''}</span>
+          </button>
+          <div class="roll-label">🎲 Make a surprise track</div>
+          <div class="roll-levels">${LEVELS.map((l) => `<button class="roll-level" aria-pressed="${l.n === surpriseLevel}" data-level="${l.n}">${l.em} ${l.name}</button>`).join('')}</div>
+          <div class="roll-row"><button class="roll-big" data-go="1">🎲 Surprise me!</button></div>
+          <p class="roll-sub roll-note">Finish surprise tracks to unlock new skies.</p>`;
+      } else {
+        $('tracks').innerHTML = `<div class="roll-tracks">${TRACKS.map((t, i) => (t.world !== world ? '' : `<button class="roll-track" data-t="${i}">
           <span class="roll-em" style="background:${t.tint}">${t.em}</span>
           <span><b>${t.name}</b><small>${t.about}</small></span>
-          <span class="roll-best">${saved.best[t.id] ? `<span class="roll-medal">${MEDAL[medalFor(t, saved.best[t.id])]}</span>${fmt(saved.best[t.id])}` : ''}</span></button>`)).join('');
+          <span class="roll-best">${saved.best[t.id] ? `<span class="roll-medal">${saved.allStars[t.id] ? '⭐' : ''}${MEDAL[medalFor(t, saved.best[t.id])]}</span>${fmt(saved.best[t.id])}` : ''}</span></button>`)).join('')}</div>`;
+      }
     }
-    $('balls').addEventListener('click', (e) => {
-      const lock = e.target.closest('[data-lock]');
+    function renderDress() {
+      const c = counts();
+      const item = (key, it, inner, bg = '') => {
+        const open = isOpen(it), on = saved[key] === it.id;
+        return open
+          ? `<button class="roll-opt" style="${bg}" aria-label="${it.name}" aria-pressed="${on}" data-k="${key}" data-v="${it.id}">${inner}</button>`
+          : `<button class="roll-opt locked" aria-label="${it.name}, locked" data-lock="${key}:${it.id}"><span>🔒</span><small>${need(it)}</small></button>`;
+      };
+      $('dress').innerHTML = `
+        <div class="roll-label">Ball <small>🏅 ${c.pts}</small></div>
+        <div class="roll-opts">${COLORS.map((col) => `<button class="roll-opt" style="background:${col}" aria-label="Ball colour" aria-pressed="${saved.ball === col}" data-k="ball" data-v="${col}"></button>`).join('')}
+          ${STYLES.map((s) => item('ball', s, `<span>${s.em}</span>`, `background:${s.bg}`)).join('')}</div>
+        <div class="roll-label">Hat <small>⭐ ${c.stars} · get every star on a track for a ⭐ badge</small></div>
+        <div class="roll-opts">${HATS.map((h) => item('hat', h, `<span>${h.em}</span>`)).join('')}</div>
+        <div class="roll-label">Trail <small>🏅 ${c.pts}</small></div>
+        <div class="roll-opts">${TRAILS.map((h) => item('trail', h, `<span>${h.em}</span>`)).join('')}</div>
+        <div class="roll-label">Sky <small>🎲 ${c.dice} · finish surprise tracks</small></div>
+        <div class="roll-opts">${SKIES.map((h) => item('sky', h, `<span>${h.em}</span>`, `background:linear-gradient(${h.top},${h.mid})`)).join('')}</div>`;
+    }
+    const LISTS = { ball: STYLES, hat: HATS, trail: TRAILS, sky: SKIES };
+    $('dress').addEventListener('click', (e) => {
       audio();
+      const lock = e.target.closest('[data-lock]');
       if (lock) {
-        const s = STYLES.find((q) => q.id === lock.dataset.lock);
-        say(`Get ${s.need} medal points to unlock the ${s.name} ball!`);
+        const [key, id] = lock.dataset.lock.split(':'), it = LISTS[key].find((q) => q.id === id);
+        const left = it.need - counts()[it.by];
+        say(`Get ${left} more ${BY_WORDS[it.by]} to unlock ${it.name}!`);
         return;
       }
-      const b = e.target.closest('[data-c]');
+      const b = e.target.closest('[data-k]');
       if (!b) return;
-      ballStyle = saved.ball = b.dataset.c;
+      saved[b.dataset.k] = b.dataset.v;
+      saved.picked = true;
+      if (b.dataset.k === 'ball') spots = fib(spotCount());
       keep();
+      backup();
       sfx.respawn();
-      const s = STYLES.find((q) => q.id === ballStyle);
-      if (s) say(`${s.name} ball!`);
-      renderMenu();
+      const it = LISTS[b.dataset.k].find((q) => q.id === b.dataset.v);
+      if (it?.need) say(`${it.name}!`);
+      renderDress();
     });
+    $('mine').onclick = () => { audio(); renderDress(); show($('menuScreen'), false); show($('dressScreen'), true); };
+    const closeDress = () => { show($('dressScreen'), false); renderMenu(); show($('menuScreen'), true); };
+    $('dressBack').onclick = closeDress;
+    $('dressDone').onclick = closeDress;
     $('worlds').addEventListener('click', (e) => {
       const b = e.target.closest('[data-w]');
       if (!b) return;
@@ -1029,23 +1303,28 @@ export function rollGame(k) {
       renderMenu();
     });
     $('tracks').addEventListener('click', (e) => {
-      const b = e.target.closest('[data-t]');
-      if (!b) return;
       audio();
-      startTrack(+b.dataset.t);
+      const b = e.target.closest('[data-t]');
+      if (b) return startTrack(+b.dataset.t);
+      if (e.target.closest('[data-daily]')) return startDaily();
+      const lv = e.target.closest('[data-level]');
+      if (lv) { surpriseLevel = saved.level = +lv.dataset.level; keep(); renderMenu(); return; }
+      if (e.target.closest('[data-go]')) startSurprise(false);
     });
     function toMenu() {
       state = 'menu';
-      show(hud, false); show(hintEl, false); show($('winScreen'), false);
-      world = track?.def.world || world;
+      for (const n of ['winScreen', 'dressScreen']) show($(n), false);
+      show(hud, false); show(hintEl, false);
+      world = mode === 'track' ? track?.def.world || world : 0;
       renderMenu();
       show($('menuScreen'), true);
     }
     $('menu').onclick = toMenu;
     $('toMenu').onclick = toMenu;
-    $('restart').onclick = () => { audio(); startTrack(ti); };
-    $('again').onclick = () => { audio(); startTrack(ti); };
-    $('next').onclick = () => { audio(); startTrack((ti + 1) % TRACKS.length); };
+    const again = () => { audio(); mode === 'track' ? startTrack(ti) : mode === 'daily' ? startDaily() : startSurprise(true); };
+    $('restart').onclick = again;
+    $('again').onclick = again;
+    $('next').onclick = () => { audio(); mode === 'track' ? startTrack((ti + 1) % TRACKS.length) : startSurprise(false); };
     $('ghostBtn').onclick = () => {
       saved.ghostOn = !saved.ghostOn;
       keep();
@@ -1058,29 +1337,52 @@ export function rollGame(k) {
       input.id = null;
       input.x = input.y = 0;
       const def = track.def, time = Math.round(run.time * 10) / 10;
-      const n = run.got.filter(Boolean).length;
-      const before = points(), old = saved.best[def.id];
-      const isBest = old == null || time < old;
-      if (isBest) {
-        saved.best[def.id] = time;
-        rec.push(Math.round(run.ball.x * 10), Math.round(run.ball.y * 10), Math.round(run.ball.z * 10));
-        saved.ghost[def.id] = rec;
-        keep();
+      const n = run.got.filter(Boolean).length, all = n === run.got.length;
+      const before = counts();
+      let medal = 0, isBest = false, old = null, newBadge = false, words = '';
+      if (mode === 'track') {
+        old = saved.best[def.id];
+        isBest = old == null || time < old;
+        if (isBest) {
+          saved.best[def.id] = time;
+          rec.push(Math.round(run.ball.x * 10), Math.round(run.ball.y * 10), Math.round(run.ball.z * 10));
+          saved.ghost[def.id] = rec;
+        }
+        if (all && !saved.allStars[def.id]) { saved.allStars[def.id] = true; newBadge = true; }
+        medal = medalFor(def, time);
+        words = ['', 'Bronze medal!', 'Silver medal!', 'Gold medal!'][medal];
+      } else {
+        saved.dice++;
+        if (mode === 'daily') {
+          const today = dayKey();
+          old = saved.daily?.date === today ? saved.daily.best : null;
+          isBest = old == null || time < old;
+          if (isBest) saved.daily = { date: today, best: time };
+        }
       }
-      const after = points(), medal = medalFor(def, time);
-      const newStyles = STYLES.filter((s) => s.need > before && s.need <= after);
+      keep();
+      backup();
+      const after = counts();
+      const unlocked = [...STYLES, ...HATS, ...TRAILS, ...SKIES].filter((it) => it.need && before[it.by] < it.need && after[it.by] >= it.need);
       sfx.win();
       const cols = ['#ff6b4a', '#ffd23f', '#3fa7ff', '#2ec27e', '#ff5fa2', '#8a5cff'];
       for (let i = 0; i < 120; i++)
         confetti.push({ x: Math.random() * W, y: -20 - Math.random() * H * 0.5, vx: (Math.random() - 0.5) * 80, vy: 120 + Math.random() * 160, a: Math.random() * 6, va: (Math.random() - 0.5) * 8, col: cols[i % 6] });
-      $('winTime').textContent = `${MEDAL[medal]} ${fmt(time)}`;
+      $('winTime').textContent = `${mode === 'track' ? MEDAL[medal] : mode === 'daily' ? '📅' : '🎲'} ${fmt(time)}`;
       $('winStars').textContent = `⭐ ${n} of ${run.got.length} stars`;
-      $('winTargets').innerHTML = medal === 3 ? 'Gold medal! 🌟' : `Next medal: ${medal === 2 ? '🥇' : '🥈'} under ${fmt(def.medals[medal === 2 ? 0 : 1])}`;
-      $('winBest').innerHTML = isBest && old != null ? '<span class="roll-newbest">🏆 New best time!</span>' : old != null ? `<span class="roll-sub">Best: ${fmt(saved.best[def.id])}</span>` : '';
-      $('winUnlock').innerHTML = newStyles.map((s) => `<div class="roll-unlock">🎁 New ball unlocked: ${s.em} ${s.name}!</div>`).join('');
-      $('next').textContent = ti === TRACKS.length - 1 ? 'First track ➜' : 'Next track ➜';
-      const words = ['', 'Bronze medal!', 'Silver medal!', 'Gold medal!'][medal];
-      say(newStyles.length ? `${words} You unlocked the ${newStyles.map((s) => s.name).join(' and ')} ball!` : isBest && old != null ? `${words} New best time!` : `You made it! ${words}`);
+      if (mode === 'track') {
+        $('winTargets').innerHTML = (medal === 3 ? 'Gold medal! 🌟' : `Next medal: ${medal === 2 ? '🥇' : '🥈'} under ${fmt(def.medals[medal === 2 ? 0 : 1])}`) +
+          (newBadge ? '<div class="roll-unlock">⭐ Star badge! You got every star.</div>' : saved.allStars[def.id] ? '' : '<div>Get every ⭐ for a star badge</div>');
+      } else {
+        $('winTargets').textContent = mode === 'daily' ? "Today's track" : surpriseDef.name;
+      }
+      $('winBest').innerHTML = isBest && old != null ? '<span class="roll-newbest">🏆 New best time!</span>' : old != null ? `<span class="roll-sub">Best: ${fmt(mode === 'daily' ? saved.daily.best : saved.best[def.id])}</span>` : '';
+      $('winUnlock').innerHTML = unlocked.map((s) => `<div class="roll-unlock">🎁 New unlocked: ${s.em} ${s.name}!</div>`).join('');
+      $('next').textContent = mode === 'track' ? (ti === TRACKS.length - 1 ? 'First track ➜' : 'Next track ➜') : '🎲 New track';
+      let line = mode === 'track' ? (isBest && old != null ? `${words} New best time!` : `You made it! ${words}`) : isBest && old != null ? 'New best time!' : 'You made it!';
+      if (newBadge) line += ' You got every star!';
+      if (unlocked.length) line += ` You unlocked ${unlocked.map((s) => s.name).join(' and ')}!`;
+      say(line);
       setTimeout(() => { if (state === 'won' && root.isConnected) { show(hud, false); show($('winScreen'), true); } }, 1100);
     }
 
@@ -1104,11 +1406,11 @@ export function rollGame(k) {
           while (recT >= 0.15 && rec.length < 6000) {
             recT -= 0.15;
             const b = run.ball;
-            rec.push(Math.round(b.x * 10), Math.round(b.y * 10), Math.round((b.falling ? b.z : R) * 10));
+            rec.push(Math.round(b.x * 10), Math.round(b.y * 10), Math.round(b.z * 10));
           }
         }
-        if (ballStyle === 'fire' && !run.ball.falling && Math.hypot(run.ball.vx, run.ball.vy) > 1) trail.push({ x: run.ball.x, y: run.ball.y, z: R, t: run.clock });
-        trail = trail.filter((t) => run.clock - t.t < 0.45);
+        addTrail(dt);
+        trail = trail.filter((t) => run.clock - t.t < 1.3);
         follow(dt);
       }
       confetti = confetti.filter((c) => {
@@ -1124,7 +1426,7 @@ export function rollGame(k) {
     onCleanup(() => { cancelAnimationFrame(raf); document.removeEventListener('visibilitychange', vis); });
 
     // a track behind the menu, just for looks
-    track = buildTrack(TRACKS[world === 2 ? 8 : 0]);
+    track = buildTrack(TRACKS.find((t) => t.world === (world || 1)) || TRACKS[0]);
     run = newRun(track);
     spots = fib(spotCount());
     renderMenu();
