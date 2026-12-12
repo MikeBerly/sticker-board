@@ -904,7 +904,8 @@ input[type='color'] { width: 64px; height: 48px; border: 2px solid var(--line); 
 .roll-mine-ball { position: relative; width: 44px; height: 44px; border-radius: 50%; box-shadow: inset -6px -8px 0 #0002; flex: none; }
 .roll-mine-ball i { position: absolute; left: 50%; top: -20px; transform: translateX(-50%); font-style: normal; font-size: 26px; }
 .roll-worlds { flex-wrap: wrap; gap: 8px; }
-.roll-worlds .roll-world { font-size: 17px; padding: 8px 14px; }
+.roll-worlds .roll-world { font-size: 16px; padding: 8px 11px; }
+.roll-worlds .roll-world small { font-size: 13px; margin-left: 2px; }
 .roll-opts { display: flex; justify-content: center; gap: 7px; flex-wrap: wrap; margin-bottom: 14px; }
 .roll-opt { width: 46px; height: 46px; border-radius: 50%; border: 4px solid transparent; background: #e3e7f5; box-shadow: inset -6px -8px 0 #0002, 0 2px 6px #0003; display: grid; place-items: center; font-size: 24px; padding: 0; line-height: 1; }
 .roll-opt[aria-pressed=true] { border-color: #1d2142; transform: scale(1.12); }

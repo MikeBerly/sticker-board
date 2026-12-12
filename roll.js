@@ -5,7 +5,7 @@
  *
  * Track things: stars, checkpoints, speed pads, moving islands, ice, mud, moving belts, crumbling tiles,
  * keys that build bridges, springs that jump gaps, bumpers, magic doors, buttons that switch bridges,
- * blinking tiles, wind and spinning platforms.
+ * blinking tiles, wind and spinning platforms, and (World 4) hills, stairs, drops and ramp jumps.
  *
  * Each kid's best times, medals, star badges, ghost runs and ball choices are saved on this iPad, and
  * (when sync is on) backed up to Firebase so they come back if the iPad's storage is ever cleared.
@@ -28,6 +28,7 @@ export const STYLES = [
   { id: 'galaxy', name: 'Galaxy', em: '🌌', need: 20, by: 'pts', bg: '#2a1f5e' },
   { id: 'disco', name: 'Disco', em: '🪩', need: 28, by: 'pts', bg: '#b8c0cc' },
   { id: 'fire', name: 'Fire', em: '🔥', need: 36, by: 'pts', bg: '#ff7a1a' },
+  { id: 'gold', name: 'Gold', em: '🥇', need: 48, by: 'pts', bg: '#f5b915' },
 ];
 export const HATS = [
   { id: '', name: 'No hat', em: '🚫' },
@@ -37,6 +38,7 @@ export const HATS = [
   { id: 'top', name: 'Top hat', em: '🎩', need: 8, by: 'stars' },
   { id: 'grad', name: 'Smart hat', em: '🎓', need: 12, by: 'stars' },
   { id: 'crown', name: 'Crown', em: '👑', need: 16, by: 'stars' },
+  { id: 'para', name: 'Parachute', em: '🪂', need: 20, by: 'stars' },
 ];
 export const TRAILS = [
   { id: '', name: 'No trail', em: '🚫' },
@@ -45,6 +47,7 @@ export const TRAILS = [
   { id: 'hearts', name: 'Hearts', em: '💖', need: 24, by: 'pts' },
   { id: 'rainbow', name: 'Rainbow', em: '🌈', need: 32, by: 'pts' },
   { id: 'comet', name: 'Comet', em: '☄️', need: 44, by: 'pts' },
+  { id: 'snow', name: 'Snowflakes', em: '❄️', need: 60, by: 'pts' },
 ];
 export const SKIES = [
   { id: '', name: 'Sunny sky', em: '☀️', top: '#5fb8ff', mid: '#cdeeff', low: '#8ec9f2', cloud: '#ffffff' },
@@ -65,6 +68,8 @@ const T = 1.4; // track thickness
 const G = 28; // gravity
 const JUMP = 9; // how fast a spring throws the ball up
 const BOUNCE = 4.5; // how hard bumpers push
+// Hills (World 4): how hard slopes pull, how much they change top speed, and how small a step the ball rolls up.
+const SLOPE = 12, SLOPE_TOP = 12, STEP = 0.3;
 const PITCH = 0.38, cP = Math.cos(PITCH), sP = Math.sin(PITCH);
 // How each surface feels: push strength, slowing while pushing / not pushing, grip when turning, top speed.
 const SURF = {
@@ -88,6 +93,8 @@ function ccw(pts) {
   return a < 0 ? [...pts].reverse() : pts;
 }
 const asPiece = (p) => (Array.isArray(p) ? rect(...p) : p);
+// How high a piece's surface is at (x, y): flat pieces have z (0 when not set); ramps have a slope hz = [a, gx, gy].
+const zOf = (p, x, y) => (p.hz ? p.hz[0] + p.hz[1] * x + p.hz[2] * y : p.z || 0);
 // A piece's own corner -> where it is now (moving islands slide, platforms spin), and back.
 function wpt(p, q) {
   if (p.spin) {
@@ -123,7 +130,7 @@ export function buildTrack(def) {
     const p = asPiece(raw);
     pieces.push({ ...p, pts: ccw(p.pts) });
   }
-  for (const m of def.movers || []) pieces.push({ ...rect(...m.r), pts: ccw(rect(...m.r).pts), m });
+  for (const m of def.movers || []) pieces.push({ ...rect(...m.r), pts: ccw(rect(...m.r).pts), m, ...(m.z ? { z: m.z } : {}) });
   for (const p of pieces) {
     const xs = p.pts.map((q) => q[0]), ys = p.pts.map((q) => q[1]);
     p.box = [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)];
@@ -138,14 +145,34 @@ export function buildTrack(def) {
       const nx = (b[1] - a[1]) / L, ny = -(b[0] - a[0]) / L;
       const open = p.m || p.spin || [0.2, 0.5, 0.8].some((t) => {
         const x = a[0] + (b[0] - a[0]) * t + nx * 0.06, y = a[1] + (b[1] - a[1]) * t + ny * 0.06;
-        return !still.some((q) => q !== p && inPoly(q.pts, x, y));
+        return !still.some((q) => q !== p && inPoly(q.pts, x, y) && Math.abs(zOf(q, x, y) - zOf(p, x, y)) < 0.05);
       });
       if (open) p.sides.push(i);
     }
   }
   const boosts = (def.boosts || []).map((b) => (Array.isArray(b) ? { ...rect(...b), dir: [0, 1] } : b));
+  // Tracks with hills: the height of the (still) ground anywhere, for drawing things on it.
+  const hilly = pieces.some((p) => p.z || p.hz);
+  const statics = pieces.filter((p) => !p.m);
+  const gz = !hilly ? () => 0 : (x, y) => {
+    let best = null;
+    for (const p of statics) {
+      if ([[0, 0], [0.05, 0], [-0.05, 0], [0, 0.05], [0, -0.05]].some(([a, b]) => inPoly(p.pts, x + a, y + b))) {
+        const z = zOf(p, x, y);
+        if (best === null || z > best) best = z;
+      }
+    }
+    if (best !== null) return best;
+    let near = null, nd = Infinity; // over a gap: use the closest piece
+    for (const p of statics) {
+      const b = p.box, dx = Math.max(b[0] - x, 0, x - b[2]), dy = Math.max(b[1] - y, 0, y - b[3]), d = dx * dx + dy * dy;
+      if (d < nd) { nd = d; near = p; }
+    }
+    return near ? zOf(near, Math.max(near.box[0], Math.min(x, near.box[2])), Math.max(near.box[1], Math.min(y, near.box[3]))) : 0;
+  };
   return {
-    def, pieces, boosts,
+    def, pieces, boosts, hilly, gz,
+    starZ: def.stars.map((st) => st[2] ?? gz(st[0], st[1])),
     movers: pieces.filter((p) => p.m),
     spinners: pieces.filter((p) => p.spin),
     crumbles: pieces.filter((p) => p.kind === 'crumble'),
@@ -163,8 +190,9 @@ export function newRun(track) {
   const run = {
     track, clock: 0, time: 0, started: false, state: 'play', checkAt: 0, boostT: 0, zapT: 0, falls: 0,
     got: track.def.stars.map(() => false), keys: new Set(), keyAt: {}, sw: {}, swAt: {},
-    ball: { x: c[0], y: c[1], z: R, vx: 0, vy: 0, vz: 0, falling: false, air: false, fallT: 0, pop: 1, mx: 0, my: 0 },
+    ball: { x: c[0], y: c[1], z: R, vx: 0, vy: 0, vz: 0, falling: false, air: false, fallT: 0, pop: 1, mx: 0, my: 0, gz: 0, gvz: 0 },
   };
+  if (track.hilly) { const z = track.gz(c[0], c[1]); run.ball.z = z + R; run.ball.gz = z; }
   for (const p of track.crumbles) { p.touch = null; p.gone = null; }
   for (const p of track.spinners) p.ang = 0;
   for (const q of track.buttons) q.down = false;
@@ -172,26 +200,36 @@ export function newRun(track) {
 }
 function respawn(run) {
   const c = run.track.def.checks[run.checkAt];
-  Object.assign(run.ball, { x: c[0], y: c[1], z: R, vx: 0, vy: 0, vz: 0, falling: false, air: false, fallT: 0, pop: 0 });
+  const z = run.track.gz(c[0], c[1]);
+  Object.assign(run.ball, { x: c[0], y: c[1], z: z + R, gz: z, gvz: 0, vx: 0, vy: 0, vz: 0, falling: false, air: false, fallT: 0, pop: 0 });
   run.boostT = 0;
   run.sw = { ...run.swAt };
   for (const p of run.track.crumbles) { p.touch = null; p.gone = null; }
   for (const q of run.track.buttons) q.down = false;
 }
-export function supportAt(run, x, y) {
-  const e = 0.05;
+/** The piece under (x, y), or null. On hilly tracks: the highest one whose surface is no more than a small step
+ *  above `top`, and run.sz is set to its height there. */
+export function supportAt(run, x, y, top = Infinity) {
+  const e = 0.05, hilly = run.track.hilly;
+  let best = null, bz = -Infinity;
   for (const p of run.track.pieces) {
     if (!isSolid(run, p)) continue;
     const [lx, ly] = lpt(p, x, y), b = p.box;
     if (lx < b[0] - e || lx > b[2] + e || ly < b[1] - e || ly > b[3] + e) continue;
-    if (inPoly(p.pts, lx, ly) || inPoly(p.pts, lx + e, ly) || inPoly(p.pts, lx - e, ly) || inPoly(p.pts, lx, ly + e) || inPoly(p.pts, lx, ly - e)) return p;
+    if (inPoly(p.pts, lx, ly) || inPoly(p.pts, lx + e, ly) || inPoly(p.pts, lx - e, ly) || inPoly(p.pts, lx, ly + e) || inPoly(p.pts, lx, ly - e)) {
+      if (!hilly) { run.sz = 0; return p; }
+      const z = zOf(p, x, y);
+      if (z <= top + STEP && z > bz) { best = p; bz = z; }
+    }
   }
-  return null;
+  run.sz = bz;
+  return best;
 }
 function collect(run, ev) {
   const def = run.track.def, b = run.ball;
   def.stars.forEach((s, i) => {
-    if (!run.got[i] && Math.hypot(s[0] - b.x, s[1] - b.y) < 1.0 && b.z < 2.6) { run.got[i] = true; ev('star'); }
+    const h = b.z - run.track.starZ[i];
+    if (!run.got[i] && Math.hypot(s[0] - b.x, s[1] - b.y) < 1.0 && h < 2.6 && h > -1.2) { run.got[i] = true; ev('star'); }
   });
   for (const kk of def.keys || []) {
     if (!run.keys.has(kk.id) && Math.hypot(kk.x - b.x, kk.y - b.y) < 1.1) { run.keys.add(kk.id); run.keyAt[kk.id] = run.clock; ev('key'); }
@@ -203,7 +241,7 @@ export function stepRun(run, ix, iy, dt, ev = () => {}) {
   const { track } = run, def = track.def, b = run.ball;
   run.clock += dt;
   // what the ball is riding on, before things move, so it moves with them
-  const ride = !b.falling && !b.air ? supportAt(run, b.x, b.y) : null;
+  const ride = !b.falling && !b.air ? supportAt(run, b.x, b.y, b.gz) : null;
   const rideAt = ride && (ride.m || ride.spin) ? lpt(ride, b.x, b.y) : null;
   for (const p of track.movers) {
     const s = Math.sin((2 * Math.PI * run.clock) / p.m.p + p.m.ph);
@@ -239,13 +277,15 @@ export function stepRun(run, ix, iy, dt, ev = () => {}) {
     b.mx = b.vx * dt; b.my = b.vy * dt;
     b.x += b.mx; b.y += b.my;
     collect(run, ev);
-    if (b.z <= R && b.vz < 0) {
-      if (supportAt(run, b.x, b.y)) {
-        b.z = R; b.vz = 0; b.air = false;
+    if (b.vz < 0) {
+      const bottom = b.z - R, s = supportAt(run, b.x, b.y, bottom - b.vz * dt + 0.05 - STEP); // anything it fell past this step
+      if (s && bottom <= run.sz) {
+        b.z = run.sz + R; b.gz = run.sz; b.vz = 0; b.air = false;
+        b.gvz = s.hz ? b.vx * s.hz[1] + b.vy * s.hz[2] : 0;
         const sp = Math.hypot(b.vx, b.vy);
-        if (sp > 7) { b.vx *= 7 / sp; b.vy *= 7 / sp; }
-        ev('land');
-      } else if (b.z < R - 0.35) {
+        if (b.jumped && sp > 7) { b.vx *= 7 / sp; b.vy *= 7 / sp; }
+        if (b.jumped || bottom < b.gz - 0.4) ev('land');
+      } else if (!s && bottom < Math.min(b.gz, b.jumped ? b.landZ : b.gz) - 0.35) {
         b.air = false; b.falling = true; b.fallT = 0; run.falls++;
         ev('fall');
       }
@@ -253,7 +293,8 @@ export function stepRun(run, ix, iy, dt, ev = () => {}) {
     return;
   }
 
-  const under = supportAt(run, b.x, b.y);
+  const under = supportAt(run, b.x, b.y, b.gz);
+  const slope = track.hilly && under?.hz ? under.hz : null;
   if (under) {
     if (under.push) { b.x += under.push[0] * dt; b.y += under.push[1] * dt; }
     if (under.kind === 'crumble' && under.touch == null) { under.touch = run.clock; ev('crack'); }
@@ -262,6 +303,7 @@ export function stepRun(run, ix, iy, dt, ev = () => {}) {
   const pushing = ix || iy;
   b.vx += ix * S.acc * dt;
   b.vy += iy * S.acc * dt;
+  if (slope) { b.vx -= SLOPE * slope[1] * dt; b.vy -= SLOPE * slope[2] * dt; } // downhill pulls, uphill holds back
   const k = pushing ? S.kp : S.ki;
   b.vx -= b.vx * k * dt;
   b.vy -= b.vy * k * dt;
@@ -283,16 +325,19 @@ export function stepRun(run, ix, iy, dt, ev = () => {}) {
   run.boostT -= dt;
   for (const s of track.springs) {
     if (inPoly(s.pts, b.x, b.y)) {
-      // jump: up, and forward just far enough to land on the other side
-      const sp = s.dist / ((2 * JUMP) / G);
-      b.air = true; b.vz = JUMP; b.z = R + 0.01;
+      // jump: up, and forward just far enough to land on the other side (which may be higher or lower)
+      const z0 = b.gz, zl = s.land ?? z0;
+      const sp = s.dist / ((JUMP + Math.sqrt(JUMP * JUMP + 2 * G * (z0 - zl))) / G);
+      b.air = true; b.jumped = true; b.landZ = zl; b.vz = JUMP; b.z = z0 + R + 0.01;
       b.vx = s.dir[0] * sp; b.vy = s.dir[1] * sp;
       s.hit = run.clock;
       ev('spring');
       return;
     }
   }
-  const top = run.boostT > 0 ? BOOST : S.max, sp = Math.hypot(b.vx, b.vy);
+  const sp = Math.hypot(b.vx, b.vy);
+  let top = run.boostT > 0 ? BOOST : S.max;
+  if (slope && sp > 0.1) top = Math.max(2.5, top - (SLOPE_TOP * (b.vx * slope[1] + b.vy * slope[2])) / sp); // faster downhill
   if (sp > top) {
     const f = 1 - Math.min(1, (run.boostT > 0 ? 1 : 3) * dt) * (1 - top / sp);
     b.vx *= f; b.vy *= f;
@@ -320,12 +365,28 @@ export function stepRun(run, ix, iy, dt, ev = () => {}) {
       b.vx = q.dir[0] * s2; b.vy = q.dir[1] * s2;
       run.zapT = 0.5; q.hit = run.clock;
       b.pop = 0.3;
+      if (track.hilly) { b.gz = track.gz(b.x, b.y); b.z = b.gz + R; b.gvz = 0; }
       ev('zap');
       break;
     }
   }
 
-  if (!supportAt(run, b.x, b.y)) {
+  if (track.hilly) {
+    const s = supportAt(run, b.x, b.y, b.gz);
+    if (!s && supportAt(run, b.x, b.y)) {
+      // something taller in the way: bump back off it
+      b.x -= b.mx; b.y -= b.my; b.vx *= -0.3; b.vy *= -0.3;
+    } else {
+      // keep rolling on the ground, or fly off the top of a slope or over an edge
+      const fly = b.z - R + b.gvz * dt - (G * dt * dt) / 2;
+      if (!s || fly > run.sz + 0.03) {
+        b.air = true; b.jumped = false; b.vz = b.gvz;
+        return;
+      }
+      b.z = run.sz + R; b.gz = run.sz;
+      b.gvz = s.hz ? b.vx * s.hz[1] + b.vy * s.hz[2] : 0;
+    }
+  } else if (!supportAt(run, b.x, b.y)) {
     b.falling = true; b.vz = 0; b.fallT = 0; run.falls++;
     ev('fall');
     return;
@@ -605,6 +666,7 @@ export function rollGame(k) {
       const f = (v) => Math.round(Math.min(255, v * a)).toString(16).padStart(2, '0');
       return '#' + f(n >> 16) + f((n >> 8) & 255) + f(n & 255);
     }
+    const gz = (x, y) => (track ? track.gz(x, y) : 0);
     const circle = (x, y, r, z, n = 16) => Array.from({ length: n }, (_, j) => [x + Math.cos((j / n) * Math.PI * 2) * r, y + Math.sin((j / n) * Math.PI * 2) * r, z]);
 
     /* ---------- game state ---------- */
@@ -633,6 +695,7 @@ export function rollGame(k) {
       ghost = g && g.length > 5 ? g : null;
       cam.x = run.ball.x;
       cam.y = run.ball.y - 7.5;
+      cam.z = 5 + run.ball.gz;
       state = 'play';
       for (const n of ['menuScreen', 'winScreen', 'dressScreen']) show($(n), false);
       show(hud, true);
@@ -765,12 +828,16 @@ export function rollGame(k) {
         const ax = ax0 + shake, bx = bx0 + shake, Lg = Math.hypot(bx - ax, by - ay) || 1;
         const nx = (by - ay) / Lg, ny = -(bx - ax) / Lg;
         if ((cam.x - ax) * nx + (cam.y - ay) * ny <= 0) continue;
-        poly([[ax, ay, z], [bx, by, z], [bx, by, z - T], [ax, ay, z - T]], ny < -0.6 ? side : dark);
+        const za = z + zOf(p, ax0, ay), zb = z + zOf(p, bx0, by);
+        poly([[ax, ay, za], [bx, by, zb], [bx, by, zb - T], [ax, ay, za - T]], ny < -0.6 ? side : dark);
       }
     }
     function drawPieceTop(p, z, shake, near, far) {
       const pts = p.pts.map((q) => { const w = wpt(p, q); return [w[0] + shake, w[1]]; });
-      const [c1, c2] = lookOf(p);
+      const ramp = p.hz;
+      if (!ramp) z += p.z || 0;
+      let [c1, c2] = lookOf(p);
+      if (ramp) { const k = 1 + Math.max(-0.3, Math.min(0.25, ramp[2] * 0.8)); c1 = shade(c1, k); c2 = shade(c2, k); } // climbs lighter, drops darker
       const clock = run.clock;
       if (p.blink && blinkLeft(run, p) < 0.7 && Math.floor(clock * 8) % 2) {
         poly(pts.map((q) => [q[0], q[1], z]), '#ffffffaa');
@@ -792,7 +859,7 @@ export function rollGame(k) {
       const y0 = Math.max(Math.min(...pts.map((q) => q[1])), near - 1), y1 = Math.min(Math.max(...pts.map((q) => q[1])), far);
       for (let yy = Math.floor(y0 / 2) * 2; yy < y1; yy += 2) {
         const part = clipY(pts, yy, yy + 2);
-        if (part.length >= 3) poly(part.map((q) => [q[0], q[1], z]), Math.floor(yy / 2) % 2 ? c1 : c2);
+        if (part.length >= 3) poly(part.map((q) => [q[0], q[1], ramp ? z + zOf(p, q[0], q[1]) : z]), Math.floor(yy / 2) % 2 ? c1 : c2);
       }
       if (p.kind === 'conv') {
         // moving arrows show which way the belt pushes
@@ -825,25 +892,35 @@ export function rollGame(k) {
     }
     function drawGhostPiece(p) {
       const c = p.sw ? swColor(p.sw.id) : '#ffffff';
-      poly(p.pts.map((q) => { const w = wpt(p, q); return [w[0], w[1], 0]; }), c + '2e', c + 'cc');
+      poly(p.pts.map((q) => { const w = wpt(p, q); return [w[0], w[1], zOf(p, q[0], q[1])]; }), c + '2e', c + 'cc');
     }
-    const flat = (pts, z, fill) => poly(pts.map((q) => [q[0], q[1], z]), fill);
+    const flat = (pts, z, fill) => poly(pts.map((q) => [q[0], q[1], z + gz(q[0], q[1])]), fill);
     function drawSpring(s) {
-      const up = run.clock - (s.hit ?? -9) < 0.25 ? 0.35 : 0.04;
-      flat(s.pts, 0.01, '#2e9e4f');
       const xs = s.pts.map((v) => v[0]), ys = s.pts.map((v) => v[1]);
+      if (s.lip) {
+        // the top of a jump ramp: yellow and white with arrows
+        flat(s.pts, 0.012, '#ffd23f');
+        const cx = (Math.min(...xs) + Math.max(...xs)) / 2, y0 = Math.min(...ys), y1 = Math.max(...ys), lit = run.clock - (s.hit ?? -9) < 0.3;
+        for (let j = 0; j < 2; j++) {
+          const y = y0 + 0.15 + j * ((y1 - y0) / 2), h = (y1 - y0) / 2 - 0.3, w = Math.min(1.1, (Math.max(...xs) - Math.min(...xs)) * 0.3);
+          flat([[cx - w, y], [cx, y + h * 0.6], [cx + w, y], [cx + w, y + h * 0.4], [cx, y + h], [cx - w, y + h * 0.4]], 0.02, lit ? '#ff6b4a' : '#ffffff');
+        }
+        return;
+      }
+      const up = (run.clock - (s.hit ?? -9) < 0.25 ? 0.35 : 0.04) + gz((Math.min(...xs) + Math.max(...xs)) / 2, (Math.min(...ys) + Math.max(...ys)) / 2);
+      flat(s.pts, 0.01, '#2e9e4f');
       const x0 = Math.min(...xs) + 0.25, x1 = Math.max(...xs) - 0.25, y0 = Math.min(...ys) + 0.2, y1 = Math.max(...ys) - 0.2;
       poly([[x0, y0, up], [x1, y0, up], [x1, y1, up], [x0, y1, up]], '#7ee081');
       const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2;
       poly([[cx - 0.7, cy - 0.3, up + 0.01], [cx, cy + 0.4, up + 0.01], [cx + 0.7, cy - 0.3, up + 0.01], [cx + 0.7, cy, up + 0.01], [cx, cy + 0.7, up + 0.01], [cx - 0.7, cy, up + 0.01]], '#ffffff');
     }
     function drawBumper(q) {
-      const hit = run.clock - (q.hit ?? -9), r = q.r * (hit < 0.2 ? 1.25 - hit : 1), h = 0.9, n = 14;
-      const ring = circle(q.x, q.y, r, 0, n);
+      const hit = run.clock - (q.hit ?? -9), r = q.r * (hit < 0.2 ? 1.25 - hit : 1), g0 = gz(q.x, q.y), h = 0.9 + g0, n = 14;
+      const ring = circle(q.x, q.y, r, g0, n);
       for (let i = 0; i < n; i++) {
         const a = ring[i], b = ring[(i + 1) % n], nx = Math.cos(((i + 0.5) / n) * Math.PI * 2), ny = Math.sin(((i + 0.5) / n) * Math.PI * 2);
         if ((cam.x - a[0]) * nx + (cam.y - a[1]) * ny <= 0) continue;
-        poly([[a[0], a[1], 0], [b[0], b[1], 0], [b[0], b[1], h], [a[0], a[1], h]], i % 2 ? '#e0307a' : '#c4246a');
+        poly([[a[0], a[1], g0], [b[0], b[1], g0], [b[0], b[1], h], [a[0], a[1], h]], i % 2 ? '#e0307a' : '#c4246a');
       }
       poly(circle(q.x, q.y, r, h, n), hit < 0.2 ? '#fff3a0' : '#ff7ab8');
       poly(circle(q.x, q.y, r * 0.5, h + 0.01, n), '#ffffff');
@@ -855,17 +932,18 @@ export function rollGame(k) {
         for (let i = 0; i < n; i++) {
           const a = (i / n) * Math.PI * 2;
           const w = rr * (1 + 0.12 * Math.sin(a * 3 + t * 6 * (j % 2 ? -1 : 1)));
-          pts.push([q.x + Math.cos(a) * w, q.y + Math.sin(a) * w, 0.02 + j * 0.01]);
+          pts.push([q.x + Math.cos(a) * w, q.y + Math.sin(a) * w, gz(q.x, q.y) + 0.02 + j * 0.01]);
         }
         poly(pts, ['#5b2bd6', '#9d6bff', '#e3d4ff'][j]);
       }
       // where it comes out
-      poly(circle(q.to[0], q.to[1], 0.9, 0.02, 16), '#9d6bff88');
-      poly(circle(q.to[0], q.to[1], 0.55, 0.03, 16), '#e3d4ff88');
+      const g1 = gz(q.to[0], q.to[1]);
+      poly(circle(q.to[0], q.to[1], 0.9, g1 + 0.02, 16), '#9d6bff88');
+      poly(circle(q.to[0], q.to[1], 0.55, g1 + 0.03, 16), '#e3d4ff88');
     }
     function drawButton(q) {
-      const c = swColor(q.id), on = !!run.sw[q.id], z = on ? 0.03 : 0.14;
-      poly(circle(q.x, q.y, 0.85, 0.02, 16), '#ffffffcc');
+      const c = swColor(q.id), on = !!run.sw[q.id], g0 = gz(q.x, q.y), z = (on ? 0.03 : 0.14) + g0;
+      poly(circle(q.x, q.y, 0.85, g0 + 0.02, 16), '#ffffffcc');
       poly(circle(q.x, q.y, 0.65, z, 16), on ? shade(c, 0.75) : c);
     }
     function drawWind(w) {
@@ -875,9 +953,9 @@ export function rollGame(k) {
       ctx.globalAlpha = 0.85;
       for (let i = 0; i < 9; i++) {
         const y = y0 + ((i * 0.618) % 1) * (y1 - y0), off = (((run.clock * 6 + i * 2.3) % span) + span) % span;
-        const x = ux > 0 ? x0 + off : x1 - off, len = 1.4;
-        poly([[x, y, 0.5], [x + ux * len, y + uy * len, 0.5], [x + ux * len, y + uy * len + 0.18, 0.5], [x, y + 0.18, 0.5]], '#ffffff');
-        poly([[x + ux * len, y + uy * len - 0.12, 0.5], [x + ux * (len + 0.45), y + uy * len + 0.09, 0.5], [x + ux * len, y + uy * len + 0.3, 0.5]], '#ffffff');
+        const x = ux > 0 ? x0 + off : x1 - off, len = 1.4, wz = 0.5 + gz(x, y);
+        poly([[x, y, wz], [x + ux * len, y + uy * len, wz], [x + ux * len, y + uy * len + 0.18, wz], [x, y + 0.18, wz]], '#ffffff');
+        poly([[x + ux * len, y + uy * len - 0.12, wz], [x + ux * (len + 0.45), y + uy * len + 0.09, wz], [x + ux * len, y + uy * len + 0.3, wz]], '#ffffff');
       }
       ctx.globalAlpha = 1;
     }
@@ -893,8 +971,8 @@ export function rollGame(k) {
       if (c[2] < 0.5) return;
       const [sx, sy] = scr(c), rp = ((R * F) / c[2]) * (o.pop ?? 1) ** 0.8;
       if (rp < 0.5) return;
-      if (o.shadow && run && supportAt(run, x, y)) {
-        const [gx, gy] = scr(toCam(x, y, 0.01)), h = Math.max(0, z - R), f = 1 / (1 + h * 0.5);
+      if (o.shadow && run && supportAt(run, x, y, z - R + 0.05 - STEP)) {
+        const g0 = run.sz, [gx, gy] = scr(toCam(x, y, g0 + 0.01)), h = Math.max(0, z - R - g0), f = 1 / (1 + h * 0.5);
         ctx.fillStyle = `rgba(0,0,0,${0.22 * f})`;
         ctx.beginPath();
         ctx.ellipse(gx, gy, rp * 0.95 * f, rp * 0.35 * f, 0, 0, 7);
@@ -1001,7 +1079,7 @@ export function rollGame(k) {
       ctx.restore();
     }
     function drawKey(x, y, i) {
-      const c = toCam(x, y, 0.9 + Math.sin(run.clock * 3 + i) * 0.15);
+      const c = toCam(x, y, gz(x, y) + 0.9 + Math.sin(run.clock * 3 + i) * 0.15);
       if (c[2] < 0.6) return;
       const [sx, sy] = scr(c), s = (1.1 * F) / c[2];
       ctx.save();
@@ -1013,7 +1091,7 @@ export function rollGame(k) {
       ctx.fillText('🔑', 0, 0);
       ctx.restore();
     }
-    const ring = (x, y, rad, fill) => poly(circle(x, y, rad, 0.01), fill);
+    const ring = (x, y, rad, fill) => poly(circle(x, y, rad, gz(x, y) + 0.01), fill);
     function ghostAt(t) {
       if (!ghost) return null;
       const f = t / 0.15, i = Math.floor(f) * 3;
@@ -1027,16 +1105,16 @@ export function rollGame(k) {
       if (!kind || b.falling || Math.hypot(b.vx, b.vy) < 1) return;
       trailT -= dt;
       if (trailT > 0) return;
-      trailT = { fire: 0, comet: 0, rainbow: 0.02, sparkle: 0.05, bubbles: 0.09, hearts: 0.12 }[kind] ?? 0.05;
+      trailT = { fire: 0, comet: 0, rainbow: 0.02, sparkle: 0.05, bubbles: 0.09, hearts: 0.12, snow: 0.1 }[kind] ?? 0.05;
       trail.push({ x: b.x + (Math.random() - 0.5) * 0.3, y: b.y + (Math.random() - 0.5) * 0.3, z: b.z + (Math.random() - 0.3) * 0.3, t: run.clock, kind, n: trail.length });
     }
     function drawTrail() {
-      const life = { fire: 0.45, comet: 0.6, rainbow: 0.7, sparkle: 0.8, bubbles: 1.2, hearts: 1.0 };
+      const life = { fire: 0.45, comet: 0.6, rainbow: 0.7, sparkle: 0.8, bubbles: 1.2, hearts: 1.0, snow: 1.2 };
       const rb = ['#ff5f5f', '#ffc93c', '#2ec27e', '#3fa7ff', '#8a5cff'];
       for (const t of trail) {
         const age = run.clock - t.t, L = life[t.kind] || 0.6, f = 1 - age / L;
         if (f <= 0) continue;
-        const rise = t.kind === 'bubbles' ? age * 1.2 : t.kind === 'hearts' ? age * 0.8 : 0;
+        const rise = t.kind === 'bubbles' ? age * 1.2 : t.kind === 'hearts' ? age * 0.8 : t.kind === 'snow' ? -age * 0.5 : 0;
         const c = toCam(t.x, t.y, t.z + rise);
         if (c[2] < 0.5) continue;
         const [sx, sy] = scr(c), u = (R * F) / c[2];
@@ -1054,11 +1132,11 @@ export function rollGame(k) {
         } else if (t.kind === 'bubbles') {
           ctx.strokeStyle = `rgba(255,255,255,${0.9 * f})`; ctx.lineWidth = 2;
           ctx.beginPath(); ctx.arc(sx, sy, u * 0.3, 0, 7); ctx.stroke();
-        } else if (t.kind === 'hearts') {
+        } else if (t.kind === 'hearts' || t.kind === 'snow') {
           ctx.globalAlpha = f;
-          ctx.font = `${Math.round(u * 0.8)}px system-ui, sans-serif`;
+          ctx.font = `${Math.round(u * (t.kind === 'snow' ? 0.6 : 0.8))}px system-ui, sans-serif`;
           ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-          ctx.fillText('💖', sx, sy);
+          ctx.fillText(t.kind === 'snow' ? '❄️' : '💖', sx, sy);
           ctx.globalAlpha = 1;
         }
       }
@@ -1082,16 +1160,27 @@ export function rollGame(k) {
         const [z] = zs.get(p);
         if (p.gone != null && z != null) { ctx.globalAlpha = Math.max(0, 1 - (run.clock - p.gone) / 1.2); drawPieceSides(p, z, 0); drawPieceTop(p, z, 0, near, far); ctx.globalAlpha = 1; }
       }
-      for (const p of vis) {
-        const [z, shake] = zs.get(p);
-        if (z === null || z === 'ghost' || p.gone != null) continue;
-        drawPieceSides(p, z, shake);
-      }
-      for (const p of vis) {
-        const [z, shake] = zs.get(p);
-        if (z === 'ghost') { drawGhostPiece(p); continue; }
-        if (z === null || p.gone != null) continue;
-        drawPieceTop(p, z, shake, near, far);
+      if (track.hilly) {
+        // pieces at different heights: each one whole, far to near
+        for (const p of vis) {
+          const [z, shake] = zs.get(p);
+          if (z === 'ghost') { drawGhostPiece(p); continue; }
+          if (z === null || p.gone != null) continue;
+          drawPieceSides(p, z, shake);
+          drawPieceTop(p, z, shake, near, far);
+        }
+      } else {
+        for (const p of vis) {
+          const [z, shake] = zs.get(p);
+          if (z === null || z === 'ghost' || p.gone != null) continue;
+          drawPieceSides(p, z, shake);
+        }
+        for (const p of vis) {
+          const [z, shake] = zs.get(p);
+          if (z === 'ghost') { drawGhostPiece(p); continue; }
+          if (z === null || p.gone != null) continue;
+          drawPieceTop(p, z, shake, near, far);
+        }
       }
       for (const q of track.boosts) {
         flat(q.pts, 0.01, def.pad || '#ff8a3d');
@@ -1100,7 +1189,7 @@ export function rollGame(k) {
         for (let j = 0; j < 3; j++) {
           const y = y0 + 0.3 + j * 0.9 + ((run.clock * 2) % 0.9);
           if (y + 0.6 > y1) continue;
-          poly([[cx - 0.9, y, 0.02], [cx, y + 0.6, 0.02], [cx + 0.9, y, 0.02], [cx + 0.9, y + 0.25, 0.02], [cx, y + 0.85, 0.02], [cx - 0.9, y + 0.25, 0.02]], '#fff3c4');
+          flat([[cx - 0.9, y], [cx, y + 0.6], [cx + 0.9, y], [cx + 0.9, y + 0.25], [cx, y + 0.85], [cx - 0.9, y + 0.25]], 0.02, '#fff3c4');
         }
       }
       for (const s of track.springs) drawSpring(s);
@@ -1124,10 +1213,10 @@ export function rollGame(k) {
       const things = [];
       for (const q of track.bumpers) things.push({ y: q.y, draw: () => drawBumper(q) });
       const air = new Set((def.air || []).map((a) => a.join()));
-      def.stars.forEach((s, i) => { if (!run.got[i]) things.push({ y: s[1], draw: () => drawStar(s[0], s[1], i, air.has(s.join()) ? 1.6 : 0.75) }); });
+      def.stars.forEach((s, i) => { if (!run.got[i]) things.push({ y: s[1], draw: () => drawStar(s[0], s[1], i, track.starZ[i] + (air.has(s.join()) ? 1.6 : 0.75)) }); });
       (def.keys || []).forEach((kk, i) => { if (!run.keys.has(kk.id)) things.push({ y: kk.y, draw: () => drawKey(kk.x, kk.y, i) }); });
       const gp = saved.ghostOn && run.started ? ghostAt(run.time) : null;
-      if (gp && state === 'play') things.push({ y: gp.y, draw: () => drawBall(gp.x, gp.y, gp.z, { ghost: true, alpha: gp.z < 0 ? 0.15 : 0.45 }) });
+      if (gp && state === 'play') things.push({ y: gp.y, draw: () => drawBall(gp.x, gp.y, gp.z, { ghost: true, alpha: gp.z < gz(gp.x, gp.y) ? 0.15 : 0.45 }) });
       if (!b.falling) things.push({ y: b.y, draw: () => drawBall(b.x, b.y, b.z, { shadow: true, pop: b.pop }) });
       things.sort((p, q) => q.y - p.y);
       for (const t of things) t.draw();
@@ -1154,6 +1243,7 @@ export function rollGame(k) {
       const f = 1 - Math.exp(-dt * 4);
       cam.x += (tx - cam.x) * f;
       cam.y += (ty - cam.y) * f;
+      if (!b.falling) cam.z += (5 + b.gz - cam.z) * (1 - Math.exp(-dt * 3));
     }
     function rotateSpots(dx, dy) {
       const d = Math.hypot(dx, dy);

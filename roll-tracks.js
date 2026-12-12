@@ -5,6 +5,12 @@
 /* ---------- track pieces ---------- */
 // A piece is a flat polygon in the sky: { pts: [[x, y], ...], kind?, push?, gate? }. +y is forward.
 export const rect = (x, y, w, h, o = {}) => ({ pts: [[x, y], [x + w, y], [x + w, y + h], [x, y + h]], ...o });
+// Hills (World 4): a piece raised to height z, and a ramp along +y from height z0 to z1.
+export const at = (piece, z) => ({ ...piece, z });
+export function ramp(x, y, w, h, z0, z1, o = {}) {
+  const gy = (z1 - z0) / h;
+  return { ...rect(x, y, w, h, o), hz: [+(z0 - gy * y).toFixed(4), 0, +gy.toFixed(4)] };
+}
 export function strip(a, b, w, o = {}) {
   const dx = b[0] - a[0], dy = b[1] - a[1], L = Math.hypot(dx, dy), nx = (-dy / L) * (w / 2), ny = (dx / L) * (w / 2);
   return { pts: [[a[0] - nx, a[1] - ny], [b[0] - nx, b[1] - ny], [b[0] + nx, b[1] + ny], [a[0] + nx, a[1] + ny]], ...o };
@@ -300,6 +306,72 @@ export const CHUNKS = {
       exit: [x, y + 9.6],
     };
   },
+  /* --- hills: these start at height 0 and say how far up or down they end (dz) --- */
+  hill(x, y, o) {
+    const h = o.h || 1.4, L = o.len || 5;
+    return { pieces: [ramp(x - 1.8, y, 3.6, L, 0, h), ramp(x - 1.8, y + L, 3.6, L, h, 0)], stars: [[x, y + L, h]], route: [P(x, y + 2 * L)], exit: [x, y + 2 * L] };
+  },
+  bumpy(x, y) {
+    const pieces = [], stars = [];
+    for (let i = 0; i < 3; i++) {
+      pieces.push(ramp(x - 1.8, y + i * 5, 3.6, 2.5, 0, 0.7), ramp(x - 1.8, y + i * 5 + 2.5, 3.6, 2.5, 0.7, 0));
+      stars.push([x, y + i * 5 + 2.5, 0.7]);
+    }
+    return { pieces, stars, route: [P(x, y + 15)], exit: [x, y + 15] };
+  },
+  climb(x, y, o) {
+    const h = o.h || 2, L = o.len || 8;
+    return { pieces: [ramp(x - 1.8, y, 3.6, L, 0, h)], stars: [[x, y + L / 2, h / 2]], route: [P(x, y + L)], exit: [x, y + L], dz: h };
+  },
+  stairs(x, y, o) {
+    const n = o.n || 4, d = o.d || 0.8, L = 2.6, pieces = [], stars = [];
+    for (let i = 0; i < n; i++) {
+      pieces.push(at(rect(x - 1.8, y + i * L, 3.6, L), -d * i));
+      if (i % 2) stars.push([x, y + i * L + L / 2, -d * i]);
+    }
+    return { pieces, stars, route: [P(x, y + n * L, { s: 0.7 })], exit: [x, y + n * L], dz: -d * (n - 1) };
+  },
+  drop(x, y, o) {
+    const h = o.h || 1.5;
+    return { pieces: [rect(x - 2, y, 4, 3), at(rect(x - 3, y + 3, 6, 6), -h)], stars: [[x, y + 6.5, -h]], route: [P(x, y + 9, { s: 0.8 })], exit: [x, y + 9], dz: -h };
+  },
+  rampjump(x, y, o) {
+    const g = o.gap || 4, h = o.h || 1.2, d = o.drop || 0, mid = [x, y + 7 + g / 2, h - 0.4];
+    return {
+      pieces: [rect(x - 1.8, y, 3.6, 3), ramp(x - 1.8, y + 3, 3.6, 4, 0, h), at(rect(x - 2.5, y + 7 + g, 5, 6), -d)],
+      boosts: [{ ...rect(x - 1.5, y + 0.4, 3, 2.2), dir: [0, 1] }],
+      springs: [{ ...rect(x - 1.8, y + 5.8, 3.6, 1.2), dir: [0, 1], dist: g + 2.7, land: -d, lip: true }],
+      stars: [mid],
+      air: [mid],
+      route: [P(x, y + 6.2), P(x, y + 13 + g)],
+      exit: [x, y + 13 + g],
+      dz: -d,
+    };
+  },
+  ski(x, y, o) {
+    const h = o.h || 3, L = o.len || 14, w = o.w || 3.2, stars = [];
+    for (let i = 1; i <= 3; i++) stars.push([x + (i % 2 ? 0.8 : -0.8), y + (L * i) / 4, (-h * i) / 4]);
+    return { pieces: [ramp(x - w / 2, y, w, L, 0, -h)], stars, route: [P(x, y + L, { s: 0.75 })], exit: [x, y + L], dz: -h };
+  },
+  coaster(x, y, o) {
+    const h = o.h || 1.5;
+    return {
+      pieces: [ramp(x - 1.8, y, 3.6, 5, 0, -h), at(rect(x - 1.8, y + 5, 3.6, 2), -h), ramp(x - 1.8, y + 7, 3.6, 5, -h, 0)],
+      stars: [[x, y + 6, -h], [x, y + 11, -h / 6]],
+      route: [P(x, y + 12)],
+      exit: [x, y + 12],
+    };
+  },
+  switchback(x, y, o) {
+    const d = o.dir || 1, x2 = x + 6 * d;
+    return {
+      pieces: [ramp(x - 1.5, y, 3, 6, 0, 1), at(rect(Math.min(x, x2) - 1.5, y + 6, 9, 3), 1), ramp(x2 - 1.5, y + 9, 3, 6, 1, 2)],
+      stars: [[x, y + 3, 0.5], [x + 3 * d, y + 7.5, 1], [x2, y + 12, 1.5]],
+      route: [P(x, y + 7.5, { r: 1 }), P(x2, y + 7.5, { r: 1 }), P(x2, y + 15)],
+      exit: [x2, y + 15],
+      dz: 2,
+    };
+  },
   island(x, y, o, ctx) {
     const m = ctx.mover;
     return {
@@ -314,24 +386,37 @@ export const CHUNKS = {
 /** Joins chunks into one track, with a small rest pad and a checkpoint before each chunk. */
 export function chain(list) {
   const out = { pieces: [rect(-3, 0, 6, 8)], stars: [], air: [], checks: [[0, 2.5]], springs: [], bumpers: [], portals: [], buttons: [], winds: [], boosts: [], movers: [], route: [] };
-  let x = 0, y = 8, sw = 0;
+  let x = 0, y = 8, z = 0, sw = 0;
+  const up = (q) => (z || q.length > 2 ? [q[0], q[1], +((q[2] || 0) + z).toFixed(2)] : q);
+  const lift = (c) => {
+    if (!z) return c;
+    return {
+      ...c,
+      pieces: c.pieces?.map((p) => (p.hz ? { ...p, hz: [p.hz[0] + z, p.hz[1], p.hz[2]] } : { ...p, z: +((p.z || 0) + z).toFixed(2) })),
+      springs: c.springs?.map((q) => (q.land != null ? { ...q, land: q.land + z } : q)),
+      movers: c.movers?.map((m) => ({ ...m, z: (m.z || 0) + z })),
+    };
+  };
   list.forEach(([name, o = {}], i) => {
     if (i) {
-      out.pieces.push(rect(x - 2.5, y, 5, 3));
+      out.pieces.push(z ? at(rect(x - 2.5, y, 5, 3), z) : rect(x - 2.5, y, 5, 3));
       out.checks.push([+x.toFixed(2), +(y + 1.5).toFixed(2)]);
       out.route.push(P(x, y + 1.5, { cp: out.checks.length - 1 }));
       y += 3;
     }
-    const c = CHUNKS[name](x, y, o, { mover: out.movers.length, sw });
+    const c = lift(CHUNKS[name](x, y, o, { mover: out.movers.length, sw }));
+    c.stars = c.stars.map(up);
+    if (c.air) c.air = c.air.map(up);
     sw += c.sw || 0;
     for (const k of ['pieces', 'stars', 'air', 'springs', 'bumpers', 'portals', 'buttons', 'winds', 'boosts', 'movers']) if (c[k]) out[k].push(...c[k]);
     out.route.push(...c.route);
     [x, y] = c.exit;
+    z = +(z + (c.dz || 0)).toFixed(2);
   });
-  out.pieces.push(rect(x - 4, y, 8, 10));
+  out.pieces.push(z ? at(rect(x - 4, y, 8, 10), z) : rect(x - 4, y, 8, 10));
   out.route.push(P(x, y + 8));
   out.finish = +(y + 5).toFixed(2);
-  out.stars = out.stars.map(([a, b]) => [+a.toFixed(2), +b.toFixed(2)]);
+  out.stars = out.stars.map(([a, b, ...h]) => [+a.toFixed(2), +b.toFixed(2), ...h]);
   return out;
 }
 
@@ -364,6 +449,35 @@ TRACKS.push(
 );
 WORLDS.push({ n: 3, name: 'World 3', em: '🚀' });
 
+/* ---------- World 4: hills, drops and ramp jumps ---------- */
+TRACKS.push(
+  { id: 'hills', world: 4, name: 'Rolling Hills', em: '⛰️', about: 'Up and down the bumpy hills', tip: 'Roll up the hills and zoom down!',
+    top: '#8fd16a', top2: '#a1da80', side: '#5a9a3c', tint: '#e8f7dd', medals: [11, 16],
+    ...chain([['hill'], ['straight', { len: 4 }], ['hill', { h: 2 }], ['bumpy'], ['hill', { h: 2.4, len: 6 }]]) },
+  { id: 'stairs', world: 4, name: 'Stair Drop', em: '🪜', about: 'Plop down the giant stairs', tip: 'Roll off the steps. Plop, plop, plop!',
+    top: '#f4a261', top2: '#f6b27b', side: '#c26b2a', tint: '#fde8d7', medals: [10, 14],
+    ...chain([['climb', { h: 3, len: 10 }], ['stairs', { n: 4 }], ['sbend'], ['stairs', { n: 5, d: 0.6 }]]) },
+  { id: 'ramps', world: 4, name: 'Ramp Jump', em: '🛹', about: 'Zoom up the ramps and fly', tip: 'Roll up the yellow ramp to fly over the gap!',
+    top: '#5ab8f5', top2: '#73c6fa', side: '#2f7fb8', tint: '#dcefff', pad: '#ff8a3d', medals: [11, 16],
+    ...chain([['rampjump', { gap: 3 }], ['straight', { len: 5 }], ['rampjump', { gap: 4 }], ['sbend', { dir: -1 }], ['rampjump', { gap: 5, drop: 1.5 }]]) },
+  { id: 'ski', world: 4, name: 'Ski Slope', em: '⛷️', about: 'A long, fast run downhill', tip: 'Downhill is fast! Steer to grab the stars.',
+    top: '#eef4ff', top2: '#dfe9fb', side: '#9fb3d9', tint: '#eef4ff', medals: [10, 15],
+    ...chain([['climb', { h: 4, len: 12 }], ['ski'], ['sbend'], ['ski', { h: 3, len: 16, w: 2.8 }]]) },
+  { id: 'coaster', world: 4, name: 'Roller Coaster', em: '🚃', about: 'Dips, climbs and hops', tip: 'Zoom down the dip to climb the other side!',
+    top: '#ff8fab', top2: '#ffa3ba', side: '#cc5a78', tint: '#ffe3ea', medals: [13, 19],
+    ...chain([['coaster'], ['hill', { h: 2 }], ['coaster', { h: 2.5 }], ['bumpy'], ['coaster', { h: 3 }]]) },
+  { id: 'climb', world: 4, name: 'Up the Mountain', em: '🧗', about: 'Zigzag up, then jump down', tip: 'Zigzag all the way up the mountain!',
+    top: '#b8a1ff', top2: '#c7b5ff', side: '#7d63d1', tint: '#ece6ff', medals: [14, 20],
+    ...chain([['switchback'], ['switchback', { dir: -1 }], ['climb', { h: 2 }], ['rampjump', { gap: 4, drop: 3 }]]) },
+  { id: 'drops', world: 4, name: 'Big Drops', em: '🪂', about: 'Drop down onto bumpers and spinners', tip: 'Roll off the edge and land below!',
+    top: '#ffd166', top2: '#ffdb85', side: '#c99a2e', tint: '#fff3d1', medals: [13, 19],
+    ...chain([['drop'], ['bumpers', { v: 0 }], ['drop', { h: 2 }], ['spin', { speed: 0.6 }], ['drop', { h: 2.5 }], ['spring', { gap: 4 }]]) },
+  { id: 'summit', world: 4, name: 'Mountain Top', em: '🏔️', about: 'Every mountain trick together', tip: 'The biggest mountain of all. Good luck!',
+    top: '#4fd1c5', top2: '#6ee0d5', side: '#2a9d93', tint: '#dcf7f4', pad: '#ffd23f', medals: [18, 26],
+    ...chain([['climb', { h: 2 }], ['switchback'], ['rampjump', { gap: 4 }], ['stairs', { n: 4 }], ['hill', { h: 2 }], ['ski', { h: 2, len: 10 }], ['spring', { gap: 4 }], ['coaster']]) },
+);
+WORLDS.push({ n: 4, name: 'World 4', em: '⛰️' });
+
 /* ---------- Surprise tracks ---------- */
 function rng(seed) {
   let a = seed >>> 0;
@@ -380,6 +494,10 @@ const POOLS = {
   2: ['sbend', 'zigzag', 'spring', 'portal', 'bumpers', 'narrow', 'crumble', 'ice', 'belt', 'island', 'switch', 'spin', 'mud'],
   3: ['spring', 'bumpers', 'narrow', 'crumble', 'ice', 'diagIce', 'belt', 'island', 'switch', 'spin', 'blink', 'wind', 'zigzag'],
 };
+const HILLS = {
+  2: ['hill', 'bumpy', 'stairs', 'rampjump', 'coaster', 'drop'],
+  3: ['hill', 'stairs', 'rampjump', 'ski', 'coaster', 'drop', 'switchback'],
+};
 const LOOKS = [
   ['#7fd85a', '#93e46d', '#4e9e37'], ['#ff9ec4', '#ffb3d1', '#d46b98'], ['#5ab8f5', '#73c6fa', '#2f7fb8'], ['#4fd1c5', '#6ee0d5', '#2a9d93'],
   ['#b48cf2', '#c4a2f7', '#7a55bd'], ['#ffb03b', '#ffc263', '#c97d14'], ['#ff6b6b', '#ff8787', '#c44545'], ['#ffd166', '#ffdb85', '#c99a2e'],
@@ -395,9 +513,9 @@ export const LEVELS = [
   { n: 3, name: 'Hard', em: '🔥' },
 ];
 /** A new track made from random chunks. The same seed and level always make the same track. */
-export function surprise(seed, level = 2) {
+export function surprise(seed, level = 2, hills = true) {
   const r = rng(seed), pick = (a) => a[Math.floor(r() * a.length)];
-  const pool = POOLS[level], n = [5, 7, 9][level - 1], list = [];
+  const pool = hills ? [...POOLS[level], ...(HILLS[level] || [])] : POOLS[level], n = [5, 7, 9][level - 1], list = [];
   let last = '';
   while (list.length < n) {
     const name = pick(pool);
@@ -410,6 +528,10 @@ export function surprise(seed, level = 2) {
     if (name === 'spin') o.speed = [0.5, 0.7, 0.9][level - 1];
     if (name === 'narrow') o.w = [2.6, 2.2, 1.8][level - 1];
     if (name === 'blink') o.n = 3 + level;
+    if (name === 'rampjump') { o.gap = [3, 4, 5][Math.floor(r() * level)]; if (level === 3 && r() < 0.5) o.drop = 1.5; }
+    if (name === 'hill' || name === 'coaster') o.h = [1.4, 2, 2.5][Math.floor(r() * level)];
+    if (name === 'drop') o.h = [1.5, 2][Math.floor(r() * 2)];
+    if (name === 'switchback') o.dir = dir;
     list.push([name, o]);
     last = name;
   }
@@ -422,6 +544,6 @@ export function surprise(seed, level = 2) {
 export const dayKey = (d = new Date()) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 /** Today's track: the same for everyone on the same day. */
 export function dailyTrack(d = new Date()) {
-  const t = surprise(d.getFullYear() * 10000 + (d.getMonth() + 1) * 100 + d.getDate(), 2);
+  const t = surprise(d.getFullYear() * 10000 + (d.getMonth() + 1) * 100 + d.getDate(), 2, dayKey(d) > '2026-12-12');
   return { ...t, id: 'daily', em: '📅', name: `Today: ${t.name}` };
 }
