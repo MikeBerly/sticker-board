@@ -27,7 +27,7 @@
 import { firebaseConfig, FAMILY_ID } from './firebase-config.js';
 
 const KEY = 'stickerBoard.v1'; // this device's own board (also the starting point when sync is first turned on)
-const SYNC_COPY_KEY = 'stickerBoard.syncCopy'; // a copy of the synced board, for opening offline
+const OLD_COPY_KEY = 'stickerBoard.syncCopy'; // where the synced copy used to be kept (see createSyncCopy)
 
 const isObj = (v) => v && typeof v === 'object' && !Array.isArray(v);
 function deepMerge(a, b) {
@@ -100,6 +100,72 @@ export function createLocalStore(key = KEY) {
   };
 }
 
+/*
+ * This device's copy of the synced board, kept in IndexedDB. It used to be in localStorage, but Safari allows
+ * only about 5 MB there (2.5 million characters) and the history grew past that, so the copy stopped
+ * updating and the full localStorage could make other small saves fail.
+ *
+ * The record: { family, doc, synced, at, rev, unsent, savedAt } (see firebase-store.js). A copy moved over
+ * from localStorage is kept as { json } until the first save replaces it.
+ */
+function createSyncCopy() {
+  const DB = 'stickerBoard', STORE = 'copies', ID = 'synced';
+  let opening = null;
+  const open = () =>
+    (opening ||= new Promise((resolve, reject) => {
+      const r = indexedDB.open(DB, 1);
+      r.onupgradeneeded = () => r.result.createObjectStore(STORE);
+      r.onsuccess = () => resolve(r.result);
+      r.onerror = () => reject(r.error);
+      r.onblocked = () => reject(new Error('The saved copy is busy'));
+    }).catch((err) => {
+      opening = null;
+      throw err;
+    }));
+  async function run(mode, fn) {
+    const db = await open();
+    return new Promise((resolve, reject) => {
+      const t = db.transaction(STORE, mode);
+      const req = fn(t.objectStore(STORE));
+      t.oncomplete = () => resolve(req.result);
+      t.onerror = t.onabort = () => reject(t.error || new Error('Could not save the copy'));
+    });
+  }
+  let next = null; // the newest record waiting to be written
+  let writing = null;
+  async function flush() {
+    while (next) {
+      const rec = next;
+      next = null;
+      await run('readwrite', (s) => s.put(rec, ID));
+    }
+  }
+  return {
+    /** The saved record, or null. */
+    async read() {
+      const rec = await run('readonly', (s) => s.get(ID));
+      if (rec?.json) return { doc: JSON.parse(rec.json) }; // moved from localStorage: no sync details
+      return rec || null;
+    },
+    /** Saves the record. Saves made while one is being written are combined (only the newest is kept). */
+    write(rec) {
+      next = rec;
+      writing ||= flush().finally(() => (writing = null));
+      return writing;
+    },
+    /** Moves a copy saved by an older version out of localStorage (once), freeing that space. */
+    async moveOld() {
+      let json = null;
+      try {
+        json = localStorage.getItem(OLD_COPY_KEY);
+      } catch {}
+      if (json == null) return;
+      if (!(await run('readonly', (s) => s.count(ID)))) await run('readwrite', (s) => s.put({ json }, ID));
+      localStorage.removeItem(OLD_COPY_KEY);
+    },
+  };
+}
+
 export const device = {
   get(name) {
     try {
@@ -121,21 +187,25 @@ export const device = {
 async function pickStore() {
   const local = createLocalStore();
   if (!firebaseConfig) return local;
-  const syncCopy = createLocalStore(SYNC_COPY_KEY);
+  const copy = createSyncCopy();
+  // Before Firebase starts: it needs a little localStorage space of its own.
+  await copy.moveOld().catch((err) => console.warn('Could not move the old copy', err));
   try {
     const { createFirebaseStore } = await import('./firebase-store.js');
-    return await createFirebaseStore(firebaseConfig, FAMILY_ID, { mirror: syncCopy, preSync: local });
+    return await createFirebaseStore(firebaseConfig, FAMILY_ID, { copy, preSync: local });
   } catch (err) {
     // The sync library couldn't load (e.g. first launch with no internet).
     // Show the last synced copy, but don't let changes pile up that would never sync.
     console.error('Sync could not start', err);
     return {
-      ...syncCopy,
       name: 'offline',
       syncUnavailable: true,
+      live: local.live,
+      load: async () => (await copy.read().catch(() => null))?.doc || null,
       async save() {
         throw new Error('Sync is unavailable right now. Connect to the internet and reopen the app.');
       },
+      onChange: () => () => {},
     };
   }
 }

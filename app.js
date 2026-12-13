@@ -1648,6 +1648,14 @@ async function init() {
   startFishFeeding({ root: app, say: speak, chime }); // tap the tank to feed the fish (fish.js)
   // A save the cloud refused (e.g. a permissions rule) would otherwise only show up later as a lost change.
   window.addEventListener('sync-offline', () => toast("⚠️ This iPad isn't getting updates from the other iPads. A grown-up can check ⚙️ Settings → Syncing."));
+  // A device with no copy of the board yet is downloading it (this can take a while the first time).
+  window.addEventListener('sync-loading', () => {
+    if (data) return;
+    window.__appStarted = true;
+    app.innerHTML = `<main class="start-fail"><div class="panel center">
+      <p class="start-emoji">☁️</p><h2>Getting the board…</h2>
+      <p class="hint">The first time on this iPad can take a minute.</p></div></main>`;
+  });
   window.addEventListener('sync-error', (e) => {
     const code = e.detail?.code ? ` (${e.detail.code})` : '';
     toast(`⚠️ That change didn't reach the cloud${code}. It may not stay.`);

@@ -12,38 +12,45 @@
  * replace (importing a backup or removing a kid). Kids and settings are last-write-wins.
  *
  * Keeping reads low (the free plan allows 50,000 a day): every event the board downloads from the server
- * counts as one read, and the history keeps growing. So the board opens from this iPad's saved copy of
- * Firestore when it has one (free), and only the live listener in onChange talks to the server. Firestore
- * resumes that listener where it left off, so reopening within about 30 minutes (say, back from the Game
- * Room) costs only what changed. Only a device with no saved copy downloads the board up front.
- *
- * Away longer than that, Firestore charges for the whole history again, every time (it's ~16,000 events, a
- * third of the day's free reads). So the listener only asks for events with a syncedAt after the newest one
- * this iPad has (the "sync mark", kept on this device); the whole history is downloaded only by a device
- * with no saved copy. Events saved by an older version of the app have no syncedAt: each device, the first
- * time it runs this version, stamps its recent ones (HEAL_DAYS) so the others pick them up.
+ * counts as one read, and the history keeps growing (~16,000 events, a third of the day's free reads).
+ * So each device keeps its own copy of the board (store.js keeps it in IndexedDB) together with the point
+ * it's synced up to: `at`, the newest syncedAt (the server's time an event arrived) it has. The board opens
+ * from that copy (no reads), and the listener in onChange asks only for events with a later syncedAt.
+ * Events saved by an older version of the app have no syncedAt: each device, the first time it runs with
+ * syncedAt, stamps its recent ones (HEAL_DAYS) so the others pick them up.
  * Events are never deleted by normal saves; when a save does delete some (importing a backup, removing a
  * kid), it changes `rev` on the family document and lists the deleted ids there (`removed`), and the other
- * devices delete them too. Only if that list is missing (a very big import) do they download everything.
+ * devices delete them too. Only if that list is missing (a very big import) do they load everything again.
  *
- * A device with no saved copy (new, cleared, or low on space) would still need the whole history. So about
- * once a week (SNAPSHOT_DAYS) a device that is up to date (it holds exactly as many events as the server,
- * checked with a count, ~1 read per 1,000 events) also writes the whole history in a few big documents:
+ * A device with no copy (new, or its storage cleared) needs the whole history. So about once a week
+ * (SNAPSHOT_DAYS) a device that is up to date also writes the whole history in a few big documents:
  *   families/{FAMILY_ID}/snapshot/info   { id, parts, count, upTo (newest syncedAt included), rev, madeAt }
  *   families/{FAMILY_ID}/snapshot/p{n}   { of: id, json: '[...events]' }
  * and such a device reads those (about a dozen reads) plus the events newer than upTo, instead of every event.
+ * A device that ran an older version starts its copy from Firestore's own offline copy instead (no reads).
+ *
+ * About once a day each device checks that its copy has as many events as the server (a count: about 1 read
+ * per 1,000 events). That's also when it writes the bundled copy, if one is due. If the numbers differ, it
+ * starts its copy again from the bundled copy (or, with none, from every event: at most every FULL_HOURS).
  */
 
 const SDK = 'https://www.gstatic.com/firebasejs/12.19.0';
 const BATCH_LIMIT = 400;
-const LOAD_WAIT_MS = 6000; // after this, open with this device's last copy
+const LOAD_WAIT_MS = 6000; // no answer from the server in this long: offline, so open with what this device has
+const LOAD_MAX_MS = 90000; // the server answered, but downloading the board takes longer than this: give up
 const HEAL_DAYS = 3; // stamp this device's events from the last few days that have no syncedAt
 const MAX_REMOVED = 2000; // list deleted ids on the family document up to this many
 const SNAPSHOT_DAYS = 7; // write a new bundled copy of the history this often
 const SNAPSHOT_PART_CHARS = 600000; // per document (Firestore allows about 1 MB)
-const SNAPSHOT_AFTER_MS = 20000; // wait this long after opening before checking whether one is due
-const OVERLAP_MS = 10 * 60e3; // also ask again for events from just before the sync mark
-const MARK_KEY = 'stickerBoard.syncMark';
+const CHECK_AFTER_MS = 20000; // once up to date, wait this long before the daily check
+const CHECK_HOURS = 20; // check this device's copy against the server about this often
+const FIX_HOURS = 12; // start the copy again (if it's wrong) at most this often
+const FULL_HOURS = 6; // download every event at most this often (only when there's no bundled copy)
+const OVERLAP_MS = 10 * 60e3; // also ask again for events from just before the sync point
+const OLD_MARK_KEY = 'stickerBoard.syncMark'; // the older version's sync point, for Firestore's own copy
+const COPY_MADE_KEY = 'stickerBoard.syncCopyMade'; // this device has its own copy: never open from Firestore's
+const CHECK_KEY = 'stickerBoard.syncCheck'; // { family, at (last check), fixAt, fullAt }
+const FIX_ONCE_KEY = 'stickerBoard.syncFix2';
 
 // JSON with sorted keys, so the same data always compares equal.
 function stable(v) {
@@ -102,7 +109,10 @@ async function recover(projectId) {
 const MEMORY_KEY = 'stickerBoard.firestoreMemoryCache';
 const MEMORY_DAYS = 3;
 const LOW_SPACE = 10 * 1024 * 1024; // less free than this for the site: don't try the offline copy
-const isQuota = (err) => err?.name === 'QuotaExceededError' || /quota/i.test(String(err?.message || err || ''));
+// Only this iPad's storage. Running out of the day's free Firebase reads is also "Quota exceeded", but with
+// the code resource-exhausted: that's the server, and the device itself is fine.
+const isQuota = (err) =>
+  err?.code !== 'resource-exhausted' && (err?.name === 'QuotaExceededError' || /quota/i.test(String(err?.message || err || '')));
 function memoryFlagged() {
   for (const s of [() => localStorage, () => sessionStorage]) {
     try {
@@ -149,7 +159,26 @@ function pollFlagged() {
   }
 }
 
-export async function createFirebaseStore(config, familyId, { mirror: localMirror, preSync }) {
+/*
+ * Once, with this version: older versions mistook the day's free reads running out for this iPad being full
+ * (and so ran Firestore in memory, which downloaded the board at every start) or for a blocked connection
+ * (and so switched to long polling). Both were set when the reads ran out, so start this iPad fresh. Real
+ * problems set them again within seconds.
+ */
+function fixOnce() {
+  try {
+    if (localStorage.getItem(FIX_ONCE_KEY)) return;
+    localStorage.removeItem(MEMORY_KEY);
+    localStorage.removeItem(POLL_KEY);
+    localStorage.setItem(FIX_ONCE_KEY, String(Date.now()));
+  } catch {}
+  try {
+    sessionStorage.removeItem(MEMORY_KEY);
+  } catch {}
+}
+
+export async function createFirebaseStore(config, familyId, { copy, preSync }) {
+  fixOnce();
   const inMemory = memoryFlagged() || (await lowOnSpace());
   const longPoll = pollFlagged();
   let heardServer = false;
@@ -181,6 +210,8 @@ export async function createFirebaseStore(config, familyId, { mirror: localMirro
   }
   let switching = false;
   const onBroken = (err) => {
+    // The server answered, it just said no: the connection itself works.
+    if (/resource-exhausted|permission-denied/.test(String(err?.code || ''))) heardServer = true;
     if (isQuota(err) && !inMemory) {
       // Out of space: restart with Firestore in memory (once).
       if (!switching && flagMemory()) {
@@ -223,27 +254,19 @@ export async function createFirebaseStore(config, familyId, { mirror: localMirro
   const snapInfo = F.doc(snapCol, 'info');
 
   let meta = null; // { schemaVersion, settings, kids }
-  const events = new Map(); // id -> event, as known in Firestore (including our own pending writes)
-  let lastSeen = null; // the last document we loaded, saved or reported
+  const events = new Map(); // id -> event, as this device knows them (including its own unconfirmed saves)
+  let lastSeen = null; // the board as the app last had it (loaded, saved or reported)
   let knownRev = null; // the family document's rev, as last seen
   let knownRemoved = null; // { rev, ids }: what that rev deleted
+  let famHeard = false; // the family document has come from the server since starting
   let unstamped = []; // ids of recent events in this device's copy with no syncedAt (see HEAL_DAYS)
+  // Where this device's copy is synced up to: { at (the newest syncedAt it has, in ms), rev (the family
+  // document's rev it has applied) }. null while showing a copy without one (offline, from an older version).
+  let sync = null;
+  let unsent = new Set(); // ids of events saved here that the server hasn't confirmed yet
+  let report = null; // the app's onChange callback
+  let stopEvents = () => {};
 
-  // The sync mark: { family, at (newest syncedAt seen, ms), full (last whole download, ms), rev,
-  //   gone (ids deleted on other devices, still in this device's saved copy) }.
-  const readMark = () => {
-    try {
-      const m = JSON.parse(localStorage.getItem(MARK_KEY));
-      return m && m.family === familyId ? m : null;
-    } catch {
-      return null;
-    }
-  };
-  const saveMark = (m) => {
-    try {
-      localStorage.setItem(MARK_KEY, JSON.stringify({ ...m, family: familyId }));
-    } catch {}
-  };
   const eventOf = (d) => {
     const { syncedAt, ...e } = d.data();
     return e;
@@ -262,6 +285,88 @@ export async function createFirebaseStore(config, familyId, { mirror: localMirro
 
   const current = () => (meta ? { ...meta, events: [...events.values()].sort(byTime) } : null);
   const metaOf = (d) => ({ schemaVersion: d.schemaVersion, settings: d.settings, kids: d.kids });
+  const kept = {
+    get(key) {
+      try {
+        return JSON.parse(localStorage.getItem(key));
+      } catch {
+        return null;
+      }
+    },
+    set(key, v) {
+      try {
+        localStorage.setItem(key, JSON.stringify(v));
+      } catch {}
+    },
+    remove(key) {
+      try {
+        localStorage.removeItem(key);
+      } catch {}
+    },
+  };
+  const checks = () => {
+    const c = kept.get(CHECK_KEY);
+    return c?.family === familyId ? c : {};
+  };
+  const noteCheck = (fields) => kept.set(CHECK_KEY, { ...checks(), ...fields, family: familyId });
+  const hoursSince = (t) => (Date.now() - (t || 0)) / 3600e3;
+
+  // This device's copy (store.js keeps it): saved a moment after each change, and straight away when the
+  // app goes to the background. Quick changes in a row are saved once.
+  let copyMade = !!kept.get(COPY_MADE_KEY);
+  let copyTimer = null;
+  function saveCopy(now = false) {
+    clearTimeout(copyTimer);
+    copyTimer = null;
+    const write = () => {
+      const doc = current();
+      if (!doc) return;
+      const synced = !!sync;
+      copy
+        .write({ family: familyId, doc, synced, at: sync?.at || 0, rev: sync?.rev ?? null, unsent: [...unsent], savedAt: Date.now() })
+        .then(() => {
+          if (!synced || copyMade) return;
+          copyMade = true;
+          kept.set(COPY_MADE_KEY, Date.now());
+          kept.remove(OLD_MARK_KEY); // only needed for Firestore's own copy
+        })
+        .catch((err) => console.warn('Could not save this device’s copy', err));
+    };
+    if (now) write();
+    else copyTimer = setTimeout(write, 500);
+  }
+  const saveNow = () => copyTimer && saveCopy(true);
+  window.addEventListener('pagehide', saveNow);
+  document.addEventListener('visibilitychange', () => document.hidden && saveNow());
+
+  // Starts this device's board from `doc`, synced up to `s` ({ at, rev }; null: unknown).
+  function adopt(doc, s) {
+    meta = metaOf(doc);
+    events.clear();
+    for (const e of doc.events || []) events.set(e.id, e);
+    sync = s ? { at: s.at || 0, rev: s.rev ?? null } : null;
+    if (sync) knownRev = sync.rev;
+  }
+  // The whole history as the server has it ({ fam, list, at, rev }), keeping what this device saved that the
+  // server hasn't confirmed yet. Then listens for newer events from there, and tells the app.
+  function adoptServer(got) {
+    const mine = [...unsent].map((id) => events.get(id)).filter(Boolean);
+    adopt({ ...(got.fam ? metaOf(got.fam) : meta), events: got.list }, got);
+    for (const e of mine) events.set(e.id, e);
+    saveCopy();
+    if (report) {
+      startEvents();
+      emit();
+    }
+  }
+  // Tells the app when the board differs from what it has.
+  function emit() {
+    const doc = current();
+    if (!doc || !report || (lastSeen && sameDoc(doc, lastSeen))) return;
+    lastSeen = doc;
+    saveCopy();
+    report(doc);
+  }
 
   // The bundled copy of the history, if there is a current one: { list, upTo }, or null.
   async function readSnapshot() {
@@ -281,42 +386,127 @@ export async function createFirebaseStore(config, familyId, { mirror: localMirro
     }
   }
 
-  // About once a week: write the bundled copy, but only from a device that has exactly what the server has.
-  let snapshotChecked = false;
-  async function maybeWriteSnapshot() {
-    if (snapshotChecked) return;
-    snapshotChecked = true;
-    try {
-      const info = (await F.getDoc(snapInfo)).data();
-      if (info && (info.rev ?? null) === knownRev && Date.now() - (info.madeAt || 0) < SNAPSHOT_DAYS * 864e5) return;
-      const mark = readMark();
-      if (!mark) return;
-      const onServer = (await F.getCountFromServer(eventsCol)).data().count;
-      if (onServer !== events.size) return; // not fully in step with the server right now: leave it to later
-      const all = [...events.values()].sort(byTime);
-      const parts = [];
-      let cur = [];
-      let size = 2;
-      for (const e of all) {
-        const n = JSON.stringify(e).length + 1;
-        if (cur.length && size + n > SNAPSHOT_PART_CHARS) {
-          parts.push(cur);
-          cur = [];
-          size = 2;
-        }
-        cur.push(e);
-        size += n;
+  // About once a week: write the bundled copy. Only called just after a count showed this device has exactly
+  // as many events as the server.
+  async function writeSnapshotIfDue() {
+    if (!sync || !famHeard || knownRev !== sync.rev) return;
+    const info = (await F.getDoc(snapInfo)).data();
+    if (info && (info.rev ?? null) === knownRev && Date.now() - (info.madeAt || 0) < SNAPSHOT_DAYS * 864e5) return;
+    const all = [...events.values()].sort(byTime);
+    const parts = [];
+    let cur = [];
+    let size = 2;
+    for (const e of all) {
+      const n = JSON.stringify(e).length + 1;
+      if (cur.length && size + n > SNAPSHOT_PART_CHARS) {
+        parts.push(cur);
+        cur = [];
+        size = 2;
       }
-      if (cur.length) parts.push(cur);
-      if (parts.length >= BATCH_LIMIT) return;
-      const id = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 7)}`;
-      const b = F.writeBatch(db); // all at once: a device never sees half of a copy
-      parts.forEach((p, i) => b.set(F.doc(snapCol, `p${i}`), { of: id, json: JSON.stringify(p) }));
-      b.set(snapInfo, { id, parts: parts.length, count: all.length, upTo: mark.at, rev: knownRev, madeAt: Date.now() });
-      await b.commit();
-    } catch (err) {
-      console.warn('Bundled copy not written', err);
+      cur.push(e);
+      size += n;
     }
+    if (cur.length) parts.push(cur);
+    if (parts.length >= BATCH_LIMIT) return;
+    const id = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 7)}`;
+    const b = F.writeBatch(db); // all at once: a device never sees half of a copy
+    parts.forEach((p, i) => b.set(F.doc(snapCol, `p${i}`), { of: id, json: JSON.stringify(p) }));
+    b.set(snapInfo, { id, parts: parts.length, count: all.length, upTo: sync.at, rev: knownRev, madeAt: Date.now() });
+    await b.commit();
+  }
+
+  // The board from the server: the bundled copy (about a dozen reads) or, with none, every event.
+  // Resolves with null when there's no board on the server yet. Starts this device's copy from it.
+  let reached = false; // the server has answered since starting
+  async function fromServer() {
+    const f = await F.getDoc(familyRef);
+    heard(f);
+    reached = true;
+    if (!f.exists()) return null;
+    famSeen(f.data());
+    const s = await readSnapshot();
+    if (s) return { fam: f.data(), list: s.list, at: s.upTo, rev: knownRev };
+    if (hoursSince(checks().fullAt) < FULL_HOURS) throw new Error('Downloaded the whole board a short while ago; not again yet');
+    noteCheck({ fullAt: Date.now() });
+    const all = await F.getDocs(eventsCol);
+    findUnstamped(all.docs);
+    return { fam: f.data(), list: all.docs.map(eventOf), at: newest(all.docs), rev: knownRev };
+  }
+  let downloading = null;
+  const download = () =>
+    (downloading ||= fromServer()
+      .then((got) => (got && adoptServer(got), got))
+      .finally(() => (downloading = null)));
+
+  // Listens for events that reached the server after this device's sync point (its copy has the rest).
+  function startEvents() {
+    stopEvents();
+    if (!report || !sync) return;
+    const since = Math.max(0, sync.at - OVERLAP_MS);
+    const q = F.query(eventsCol, F.where('syncedAt', '>', F.Timestamp.fromMillis(since)));
+    stopEvents = F.onSnapshot(q, { includeMetadataChanges: true }, (snap) => {
+      heard(snap);
+      for (const c of snap.docChanges()) {
+        if (c.type === 'removed') events.delete(c.doc.id);
+        else events.set(c.doc.id, eventOf(c.doc));
+      }
+      if (!snap.metadata.fromCache) {
+        for (const d of snap.docs) if (d.metadata && !d.metadata.hasPendingWrites) unsent.delete(d.id);
+        const at = newest(snap.docs, sync.at);
+        if (at !== sync.at) {
+          sync.at = at;
+          saveCopy();
+        }
+        if (!snap.metadata.hasPendingWrites) scheduleCheck();
+      }
+      if (!snap.metadata.hasPendingWrites) emit();
+    }, onBroken);
+  }
+
+  // About once a day: does this device have as many events as the server (a count, ~1 read per 1,000)?
+  // Then write the bundled copy if one is due. If not, start this device's copy again.
+  let checkTimer = null;
+  let verifying = false;
+  function scheduleCheck(soon = false) {
+    if (soon) noteCheck({ at: 0 }); // kept, so it still happens if the app closes first
+    if (checkTimer || verifying || hoursSince(checks().at) < CHECK_HOURS) return;
+    checkTimer = setTimeout(() => {
+      checkTimer = null;
+      verify().catch((err) => console.warn('Could not check this device’s copy', err));
+    }, CHECK_AFTER_MS);
+  }
+  async function verify() {
+    if (verifying || !sync || unsent.size || !famHeard) return; // asked again once things settle
+    verifying = true;
+    try {
+      const count = async () => (await F.getCountFromServer(eventsCol)).data().count;
+      let n = await count();
+      if (n !== events.size) {
+        await new Promise((r) => setTimeout(r, 15000)); // an event may have been on its way
+        if (!sync || unsent.size) return;
+        n = await count();
+      }
+      noteCheck({ at: Date.now() });
+      if (n === events.size) await writeSnapshotIfDue();
+      else await rebuild(`it has ${events.size} events and the server ${n}`);
+    } finally {
+      verifying = false;
+    }
+  }
+  // Starts this device's copy again from the server: from the bundled copy, or from every event if there's
+  // none (or a copy started from it was still wrong).
+  async function rebuild(why) {
+    const c = checks();
+    // Not again so soon (and after starting from every event, not for a week: it can't get better than that).
+    if (hoursSince(c.fixAt) < (c.fixWith === 'all' ? 7 * 24 : FIX_HOURS)) return console.warn('Not starting this device’s copy again yet:', why);
+    console.warn('Starting this device’s copy again:', why);
+    const s = c.fixWith === 'bundle' && hoursSince(c.fixAt) < 30 ? null : await readSnapshot();
+    noteCheck({ fixAt: Date.now(), fixWith: s ? 'bundle' : 'all', at: 0 }); // and check again once it's in
+    if (s) return adoptServer({ list: s.list, at: s.upTo, rev: knownRev });
+    if (hoursSince(c.fullAt) < FULL_HOURS) return;
+    noteCheck({ fullAt: Date.now() });
+    const all = await F.getDocs(eventsCol);
+    adoptServer({ list: all.docs.map(eventOf), at: newest(all.docs), rev: knownRev });
   }
 
   async function commitOps(ops) {
@@ -326,7 +516,7 @@ export async function createFirebaseStore(config, familyId, { mirror: localMirro
       await batch.commit();
     }
   }
-
+  const sendEvents = (list) => list.map((e) => (b) => b.set(F.doc(eventsCol, e.id), { ...e, syncedAt: F.serverTimestamp() }));
   if (inMemory) console.info('Firestore is running in memory on this device (low storage space)');
   const store = {
     name: 'synced',
@@ -395,79 +585,74 @@ export async function createFirebaseStore(config, familyId, { mirror: localMirro
     localCopy: () => preSync.load(),
 
     async load() {
-      let famSnap, evSnap;
-      // This iPad's saved copy first: no reads. The listener in onChange brings anything newer.
-      if (!inMemory) {
+      const saved = await copy.read().catch((err) => (console.warn('Could not read this device’s copy', err), null));
+      // 1. This device's own copy: no reads. The listener in onChange brings anything newer.
+      if (saved?.synced && saved.family === familyId && saved.doc?.events) {
+        checkConnection();
+        adopt(saved.doc, saved);
+        unsent = new Set((saved.unsent || []).filter((id) => events.has(id)));
+        lastSeen = current();
+        store.openedFrom = 'copy';
+        return lastSeen;
+      }
+      // 2. On a device that ran an older version: Firestore's own offline copy (no reads), once, to start
+      // this device's copy. (Later its offline copy holds only recent events, so it's never used again.)
+      if (!inMemory && !copyMade) {
         try {
           const [f, e] = await Promise.all([F.getDocFromCache(familyRef), F.getDocsFromCache(eventsCol)]);
           if (f.exists() && !e.empty) {
             checkConnection();
-            meta = metaOf(f.data());
             famSeen(f.data());
-            events.clear();
-            e.forEach((d) => events.set(d.id, eventOf(d)));
-            // Deleted on another device: this saved copy can't know, so the mark remembers them.
-            (readMark()?.gone || []).forEach((id) => events.delete(id));
-            if (!readMark()) {
-              // First time with this version: this saved copy is the starting point (no download).
-              saveMark({ at: newest(e.docs), full: 0, rev: knownRev });
-              findUnstamped(e.docs);
-            }
+            const old = kept.get(OLD_MARK_KEY);
+            const gone = new Set(old?.family === familyId ? old.gone || [] : []); // deleted elsewhere, still in it
+            const list = e.docs.filter((d) => !gone.has(d.id)).map(eventOf);
+            adopt({ ...metaOf(f.data()), events: list }, { at: newest(e.docs), rev: knownRev });
+            findUnstamped(e.docs);
+            saveCopy();
             lastSeen = current();
-            store.openedFromCache = true;
+            store.openedFrom = 'firestore';
             return lastSeen;
           }
         } catch {
-          // nothing saved on this iPad yet: download it below
+          // nothing saved by Firestore either: download it below
         }
       }
+      // 3. Download it. With no answer at all in LOAD_WAIT_MS (offline), open with what this device has.
+      checkConnection();
+      const timers = [];
+      const giveUp = new Promise((_, reject) => {
+        timers.push(
+          setTimeout(() => {
+            if (!reached) reject(new Error('Sync is slow to answer'));
+            else window.dispatchEvent(new CustomEvent('sync-loading')); // app.js says it's getting the board
+          }, LOAD_WAIT_MS),
+          setTimeout(() => reject(new Error('Sync took too long')), LOAD_MAX_MS)
+        );
+      });
       try {
-        // Offline, Firestore can take a long time to give up; don't keep the kids waiting.
-        const slow = new Promise((_, reject) => setTimeout(() => reject(new Error('Sync is slow to answer')), LOAD_WAIT_MS));
-        checkConnection();
-        let snap = null;
-        [famSnap, snap, evSnap] = await Promise.race([
-          (async () => {
-            const f = await F.getDoc(familyRef);
-            if (!f.exists()) return [f, null, null];
-            famSeen(f.data());
-            // The bundled copy (a dozen reads) if there's a current one; otherwise every event.
-            const s = await readSnapshot();
-            return [f, s, s ? null : await F.getDocs(eventsCol)];
-          })(),
-          slow,
-        ]);
-        heard(famSnap);
-        if (snap) {
-          meta = metaOf(famSnap.data());
-          events.clear();
-          snap.list.forEach((e) => events.set(e.id, e));
-          saveMark({ at: snap.upTo, full: 0, rev: knownRev }); // the listener brings anything newer
-          lastSeen = current();
-          localMirror.save(lastSeen).catch(() => {});
-          return lastSeen;
+        const got = await Promise.race([download(), giveUp]);
+        if (!got) {
+          store.remoteEmpty = true;
+          return null;
         }
+        lastSeen = current();
+        return lastSeen;
       } catch (err) {
-        // Offline (or very slow): show this device's last copy. Live updates arrive once it reconnects.
         console.warn('Sync unavailable, using this device’s copy', err);
         onBroken(err);
-        const mirror = await localMirror.load();
-        if (mirror) lastSeen = mirror;
-        else store.loadFailed = true; // nothing to show yet: app.js asks to connect instead of starting fresh
-        return mirror;
+        // A copy with no sync point (made offline, or by an older version): shown until the download
+        // finishes (see onChange). Changes made meanwhile are kept.
+        if (!saved?.doc?.events || (saved.family && saved.family !== familyId)) {
+          store.loadFailed = true; // nothing to show yet: app.js asks to connect instead of starting fresh
+          return null;
+        }
+        adopt(saved.doc, null);
+        unsent = new Set((saved.unsent || []).filter((id) => events.has(id)));
+        lastSeen = current();
+        return lastSeen;
+      } finally {
+        timers.forEach(clearTimeout);
       }
-      if (!famSnap.exists()) {
-        store.remoteEmpty = true;
-        return null;
-      }
-      meta = metaOf(famSnap.data());
-      famSeen(famSnap.data());
-      events.clear();
-      evSnap.forEach((d) => events.set(d.id, eventOf(d)));
-      if (!evSnap.metadata.fromCache) saveMark({ at: newest(evSnap.docs), full: Date.now(), rev: knownRev });
-      lastSeen = current();
-      localMirror.save(lastSeen).catch(() => {});
-      return lastSeen;
     },
 
     /**
@@ -476,22 +661,24 @@ export async function createFirebaseStore(config, familyId, { mirror: localMirro
      * Returns once queued on this device; Firestore uploads in the background (works offline).
      */
     async save(doc, { replace = false } = {}) {
-      localMirror.save(doc).catch(() => {});
-      const ops = [];
+      const added = [];
       const newMeta = metaOf(doc);
       const ids = new Set();
       for (const e of doc.events) {
         ids.add(e.id);
         if (!events.has(e.id)) {
           events.set(e.id, e);
-          ops.push((b) => b.set(F.doc(eventsCol, e.id), { ...e, syncedAt: F.serverTimestamp() }));
+          added.push(e);
+          unsent.add(e.id);
         }
       }
+      const ops = sendEvents(added);
       const deleted = [];
       if (replace) {
         for (const id of [...events.keys()]) {
           if (!ids.has(id)) {
             events.delete(id);
+            unsent.delete(id);
             deleted.push(id);
             ops.push((b) => b.delete(F.doc(eventsCol, id)));
           }
@@ -501,11 +688,9 @@ export async function createFirebaseStore(config, familyId, { mirror: localMirro
         // Tell the other devices which events to delete (they can't see deletions otherwise).
         knownRev = Date.now();
         knownRemoved = deleted.length <= MAX_REMOVED ? { rev: knownRev, ids: deleted } : null;
-        const mark = readMark();
-        if (mark) saveMark({ ...mark, rev: knownRev });
+        if (sync) sync.rev = knownRev;
         // The bundled copy still has them: write a new one once these saves have reached the server.
-        snapshotChecked = false;
-        setTimeout(() => maybeWriteSnapshot(), SNAPSHOT_AFTER_MS);
+        scheduleCheck(true);
       }
       if (deleted.length || !meta || stable(newMeta) !== stable(meta)) {
         meta = newMeta;
@@ -515,81 +700,51 @@ export async function createFirebaseStore(config, familyId, { mirror: localMirro
       }
       store.remoteEmpty = false;
       lastSeen = doc;
+      saveCopy();
       if (ops.length)
-        commitOps(ops).catch((err) => {
-          console.error('Sync write failed', err);
-          onBroken(err);
-          window.dispatchEvent(new CustomEvent('sync-error', { detail: err })); // app.js shows a message
-        });
+        commitOps(ops)
+          .then(() => {
+            added.forEach((e) => unsent.delete(e.id));
+            saveCopy();
+          })
+          .catch((err) => {
+            console.error('Sync write failed', err);
+            onBroken(err);
+            window.dispatchEvent(new CustomEvent('sync-error', { detail: err })); // app.js shows a message
+          });
     },
 
     /** Calls cb(doc) when another device changes the board. */
     onChange(cb) {
-      const emit = () => {
-        const doc = current();
-        if (!doc || (lastSeen && sameDoc(doc, lastSeen))) return;
-        lastSeen = doc;
-        localMirror.save(doc).catch(() => {});
-        cb(doc);
-      };
-      const opts = { includeMetadataChanges: true };
-      let stopEvents = () => {};
-      let mode = null; // 'all': the whole history; 'new': only events after the sync mark
-
-      // The whole history (first time on this device, once a day, or after another device deleted events).
-      const listenAll = () => {
-        stopEvents();
-        mode = 'all';
-        stopEvents = F.onSnapshot(eventsCol, opts, (snap) => {
-          heard(snap);
-          if (snap.metadata.hasPendingWrites) return;
-          events.clear();
-          snap.forEach((d) => events.set(d.id, eventOf(d)));
-          if (!snap.metadata.fromCache) saveMark({ at: newest(snap.docs), full: Date.now(), rev: knownRev });
-          emit();
-        }, onBroken);
-      };
-      // Only events that reached the server after the sync mark (this iPad's saved copy has the rest).
-      const listenNew = (since) => {
-        stopEvents();
-        mode = 'new';
-        const q = F.query(eventsCol, F.where('syncedAt', '>', F.Timestamp.fromMillis(Math.max(0, since - OVERLAP_MS))));
-        stopEvents = F.onSnapshot(q, opts, (snap) => {
-          heard(snap);
-          for (const c of snap.docChanges()) {
-            if (c.type === 'removed') events.delete(c.doc.id);
-            else events.set(c.doc.id, eventOf(c.doc));
-          }
-          if (!snap.metadata.fromCache) {
-            const mark = readMark();
-            if (mark) saveMark({ ...mark, at: newest(snap.docs, mark.at) });
-            if (!snapshotChecked) setTimeout(() => mode === 'new' && maybeWriteSnapshot(), SNAPSHOT_AFTER_MS);
-          }
-          if (!snap.metadata.hasPendingWrites) emit();
-        }, onBroken);
-      };
-
-      const stopMeta = F.onSnapshot(familyRef, opts, (snap) => {
+      report = cb;
+      const stopMeta = F.onSnapshot(familyRef, { includeMetadataChanges: true }, (snap) => {
         heard(snap);
-        if (snap.metadata.hasPendingWrites || !snap.exists()) return; // our own write, already applied
+        // From this device's own saves, or Firestore's offline copy (this device's copy is as new): skip.
+        if (snap.metadata.hasPendingWrites || snap.metadata.fromCache || !snap.exists()) return;
         meta = metaOf(snap.data());
         famSeen(snap.data());
-        if (!snap.metadata.fromCache) {
-          const mark = readMark();
-          if (mode === 'new' && mark && knownRev !== (mark.rev ?? null)) {
+        famHeard = true;
+        if (sync && knownRev !== sync.rev) {
+          if (knownRemoved?.rev === knownRev) {
             // Events were deleted on another device: delete the same ones here.
-            if (knownRemoved?.rev === knownRev) {
-              knownRemoved.ids.forEach((id) => events.delete(id));
-              saveMark({ ...mark, rev: knownRev, gone: [...new Set([...(mark.gone || []), ...knownRemoved.ids])] });
-            } else listenAll(); // too many to list: download everything once
-          } else if (mode === 'all' && mark) saveMark({ ...mark, rev: knownRev });
+            knownRemoved.ids.forEach((id) => events.delete(id));
+            sync.rev = knownRev;
+            saveCopy();
+          } else rebuild('events were deleted on another device').catch((err) => console.warn(err)); // too many to list
         }
         emit();
+        scheduleCheck();
+        if (!sync) download().catch(() => {}); // back online: get the board now
       }, onBroken);
 
-      const mark = readMark();
-      if (mark) listenNew(mark.at);
-      else listenAll(); // no saved copy at all (load() normally downloads it and sets the mark)
+      if (sync) startEvents();
+      else {
+        // Showing a copy with no sync point (or the download is still going): get the board, then listen.
+        const retry = () => setTimeout(() => report && !sync && download().catch(retry), 60000);
+        download().catch(retry);
+      }
+      emit(); // the download may have finished between load() and now
+
       // Stamp recent events saved by the older version, so the other devices get them (writes, no reads).
       if (unstamped.length) {
         const list = unstamped;
@@ -598,7 +753,17 @@ export async function createFirebaseStore(config, familyId, { mirror: localMirro
           (err) => console.warn('Could not stamp recent events', err)
         );
       }
+      // Changes saved here last time that the server never confirmed (the app closed while offline): send again.
+      const again = [...unsent].map((id) => events.get(id)).filter(Boolean);
+      if (again.length)
+        commitOps(sendEvents(again))
+          .then(() => {
+            again.forEach((e) => unsent.delete(e.id));
+            saveCopy();
+          })
+          .catch((err) => console.warn('Could not send earlier changes', err));
       return () => {
+        report = null;
         stopMeta();
         stopEvents();
       };
