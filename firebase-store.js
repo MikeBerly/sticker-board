@@ -9,6 +9,12 @@
  * Why it can't lose stickers: events are only ever ADDED by normal saves. Two devices adding
  * events at the same time just end up with both. Events are only deleted on an explicit
  * replace (importing a backup or removing a kid). Kids and settings are last-write-wins.
+ *
+ * Keeping reads low (the free plan allows 50,000 a day): every event the board downloads from the server
+ * counts as one read, and the history keeps growing. So the board opens from this iPad's saved copy of
+ * Firestore when it has one (free), and only the live listener in onChange talks to the server. Firestore
+ * resumes that listener where it left off, so reopening within about 30 minutes (say, back from the Game
+ * Room) costs only what changed. Only a device with no saved copy downloads the board up front.
  */
 
 const SDK = 'https://www.gstatic.com/firebasejs/12.19.0';
@@ -274,6 +280,23 @@ export async function createFirebaseStore(config, familyId, { mirror: localMirro
 
     async load() {
       let famSnap, evSnap;
+      // This iPad's saved copy first: no reads. The listener in onChange brings anything newer.
+      if (!inMemory) {
+        try {
+          const [f, e] = await Promise.all([F.getDocFromCache(familyRef), F.getDocsFromCache(eventsCol)]);
+          if (f.exists() && !e.empty) {
+            checkConnection();
+            meta = metaOf(f.data());
+            events.clear();
+            e.forEach((d) => events.set(d.id, d.data()));
+            lastSeen = current();
+            store.openedFromCache = true;
+            return lastSeen;
+          }
+        } catch {
+          // nothing saved on this iPad yet: download it below
+        }
+      }
       try {
         // Offline, Firestore can take a long time to give up; don't keep the kids waiting.
         const slow = new Promise((_, reject) => setTimeout(() => reject(new Error('Sync is slow to answer')), LOAD_WAIT_MS));
