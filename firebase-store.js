@@ -25,6 +25,13 @@
  * Events are never deleted by normal saves; when a save does delete some (importing a backup, removing a
  * kid), it changes `rev` on the family document and lists the deleted ids there (`removed`), and the other
  * devices delete them too. Only if that list is missing (a very big import) do they download everything.
+ *
+ * A device with no saved copy (new, cleared, or low on space) would still need the whole history. So about
+ * once a week (SNAPSHOT_DAYS) a device that is up to date (it holds exactly as many events as the server,
+ * checked with a count, ~1 read per 1,000 events) also writes the whole history in a few big documents:
+ *   families/{FAMILY_ID}/snapshot/info   { id, parts, count, upTo (newest syncedAt included), rev, madeAt }
+ *   families/{FAMILY_ID}/snapshot/p{n}   { of: id, json: '[...events]' }
+ * and such a device reads those (about a dozen reads) plus the events newer than upTo, instead of every event.
  */
 
 const SDK = 'https://www.gstatic.com/firebasejs/12.19.0';
@@ -32,6 +39,9 @@ const BATCH_LIMIT = 400;
 const LOAD_WAIT_MS = 6000; // after this, open with this device's last copy
 const HEAL_DAYS = 3; // stamp this device's events from the last few days that have no syncedAt
 const MAX_REMOVED = 2000; // list deleted ids on the family document up to this many
+const SNAPSHOT_DAYS = 7; // write a new bundled copy of the history this often
+const SNAPSHOT_PART_CHARS = 600000; // per document (Firestore allows about 1 MB)
+const SNAPSHOT_AFTER_MS = 20000; // wait this long after opening before checking whether one is due
 const OVERLAP_MS = 10 * 60e3; // also ask again for events from just before the sync mark
 const MARK_KEY = 'stickerBoard.syncMark';
 
@@ -209,6 +219,8 @@ export async function createFirebaseStore(config, familyId, { mirror: localMirro
   if (longPoll) console.info('Firestore is using long polling on this device');
   const familyRef = F.doc(db, 'families', familyId);
   const eventsCol = F.collection(familyRef, 'events');
+  const snapCol = F.collection(familyRef, 'snapshot');
+  const snapInfo = F.doc(snapCol, 'info');
 
   let meta = null; // { schemaVersion, settings, kids }
   const events = new Map(); // id -> event, as known in Firestore (including our own pending writes)
@@ -250,6 +262,62 @@ export async function createFirebaseStore(config, familyId, { mirror: localMirro
 
   const current = () => (meta ? { ...meta, events: [...events.values()].sort(byTime) } : null);
   const metaOf = (d) => ({ schemaVersion: d.schemaVersion, settings: d.settings, kids: d.kids });
+
+  // The bundled copy of the history, if there is a current one: { list, upTo }, or null.
+  async function readSnapshot() {
+    try {
+      const info = (await F.getDoc(snapInfo)).data();
+      if (!info?.parts || (info.rev ?? null) !== knownRev) return null; // missing, or events deleted since
+      const parts = await Promise.all(Array.from({ length: info.parts }, (_, i) => F.getDoc(F.doc(snapCol, `p${i}`))));
+      const list = [];
+      for (const p of parts) {
+        if (p.data()?.of !== info.id) return null; // half of an older copy: don't trust it
+        list.push(...JSON.parse(p.data().json));
+      }
+      return list.length === info.count ? { list, upTo: info.upTo || 0 } : null;
+    } catch (err) {
+      console.warn('No bundled copy of the history', err);
+      return null;
+    }
+  }
+
+  // About once a week: write the bundled copy, but only from a device that has exactly what the server has.
+  let snapshotChecked = false;
+  async function maybeWriteSnapshot() {
+    if (snapshotChecked) return;
+    snapshotChecked = true;
+    try {
+      const info = (await F.getDoc(snapInfo)).data();
+      if (info && (info.rev ?? null) === knownRev && Date.now() - (info.madeAt || 0) < SNAPSHOT_DAYS * 864e5) return;
+      const mark = readMark();
+      if (!mark) return;
+      const onServer = (await F.getCountFromServer(eventsCol)).data().count;
+      if (onServer !== events.size) return; // not fully in step with the server right now: leave it to later
+      const all = [...events.values()].sort(byTime);
+      const parts = [];
+      let cur = [];
+      let size = 2;
+      for (const e of all) {
+        const n = JSON.stringify(e).length + 1;
+        if (cur.length && size + n > SNAPSHOT_PART_CHARS) {
+          parts.push(cur);
+          cur = [];
+          size = 2;
+        }
+        cur.push(e);
+        size += n;
+      }
+      if (cur.length) parts.push(cur);
+      if (parts.length >= BATCH_LIMIT) return;
+      const id = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 7)}`;
+      const b = F.writeBatch(db); // all at once: a device never sees half of a copy
+      parts.forEach((p, i) => b.set(F.doc(snapCol, `p${i}`), { of: id, json: JSON.stringify(p) }));
+      b.set(snapInfo, { id, parts: parts.length, count: all.length, upTo: mark.at, rev: knownRev, madeAt: Date.now() });
+      await b.commit();
+    } catch (err) {
+      console.warn('Bundled copy not written', err);
+    }
+  }
 
   async function commitOps(ops) {
     for (let i = 0; i < ops.length; i += BATCH_LIMIT) {
@@ -357,8 +425,28 @@ export async function createFirebaseStore(config, familyId, { mirror: localMirro
         // Offline, Firestore can take a long time to give up; don't keep the kids waiting.
         const slow = new Promise((_, reject) => setTimeout(() => reject(new Error('Sync is slow to answer')), LOAD_WAIT_MS));
         checkConnection();
-        [famSnap, evSnap] = await Promise.race([Promise.all([F.getDoc(familyRef), F.getDocs(eventsCol)]), slow]);
+        let snap = null;
+        [famSnap, snap, evSnap] = await Promise.race([
+          (async () => {
+            const f = await F.getDoc(familyRef);
+            if (!f.exists()) return [f, null, null];
+            famSeen(f.data());
+            // The bundled copy (a dozen reads) if there's a current one; otherwise every event.
+            const s = await readSnapshot();
+            return [f, s, s ? null : await F.getDocs(eventsCol)];
+          })(),
+          slow,
+        ]);
         heard(famSnap);
+        if (snap) {
+          meta = metaOf(famSnap.data());
+          events.clear();
+          snap.list.forEach((e) => events.set(e.id, e));
+          saveMark({ at: snap.upTo, full: 0, rev: knownRev }); // the listener brings anything newer
+          lastSeen = current();
+          localMirror.save(lastSeen).catch(() => {});
+          return lastSeen;
+        }
       } catch (err) {
         // Offline (or very slow): show this device's last copy. Live updates arrive once it reconnects.
         console.warn('Sync unavailable, using this device’s copy', err);
@@ -415,6 +503,9 @@ export async function createFirebaseStore(config, familyId, { mirror: localMirro
         knownRemoved = deleted.length <= MAX_REMOVED ? { rev: knownRev, ids: deleted } : null;
         const mark = readMark();
         if (mark) saveMark({ ...mark, rev: knownRev });
+        // The bundled copy still has them: write a new one once these saves have reached the server.
+        snapshotChecked = false;
+        setTimeout(() => maybeWriteSnapshot(), SNAPSHOT_AFTER_MS);
       }
       if (deleted.length || !meta || stable(newMeta) !== stable(meta)) {
         meta = newMeta;
@@ -472,6 +563,7 @@ export async function createFirebaseStore(config, familyId, { mirror: localMirro
           if (!snap.metadata.fromCache) {
             const mark = readMark();
             if (mark) saveMark({ ...mark, at: newest(snap.docs, mark.at) });
+            if (!snapshotChecked) setTimeout(() => mode === 'new' && maybeWriteSnapshot(), SNAPSHOT_AFTER_MS);
           }
           if (!snap.metadata.hasPendingWrites) emit();
         }, onBroken);
