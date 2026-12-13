@@ -3,8 +3,9 @@
  * Same interface as the local store in store.js, plus `auth` for signing in.
  *
  * Firestore layout:
- *   families/{FAMILY_ID}                 { schemaVersion, settings, kids, updatedAt }
- *   families/{FAMILY_ID}/events/{id}     one document per earn / redeem / undo event
+ *   families/{FAMILY_ID}                 { schemaVersion, settings, kids, rev, updatedAt }
+ *   families/{FAMILY_ID}/events/{id}     one document per earn / redeem / undo event, plus syncedAt
+ *                                        (the server's time it arrived; not part of the board)
  *
  * Why it can't lose stickers: events are only ever ADDED by normal saves. Two devices adding
  * events at the same time just end up with both. Events are only deleted on an explicit
@@ -15,11 +16,21 @@
  * Firestore when it has one (free), and only the live listener in onChange talks to the server. Firestore
  * resumes that listener where it left off, so reopening within about 30 minutes (say, back from the Game
  * Room) costs only what changed. Only a device with no saved copy downloads the board up front.
+ *
+ * Away longer than that, Firestore charges for the whole history again, every time. So the listener
+ * normally asks only for events with a syncedAt after the newest one this iPad has (the "sync mark",
+ * kept on this device), and downloads the whole history at most once a day (FULL_EVERY_MS) to stay
+ * certain nothing was missed. Events are never deleted by normal saves; when a save does delete some
+ * (importing a backup, removing a kid), it changes `rev` on the family document, and every other device
+ * that sees a new rev downloads the whole history once.
  */
 
 const SDK = 'https://www.gstatic.com/firebasejs/12.19.0';
 const BATCH_LIMIT = 400;
 const LOAD_WAIT_MS = 6000; // after this, open with this device's last copy
+const FULL_EVERY_MS = 24 * 3600e3; // download the whole history at most this often
+const OVERLAP_MS = 10 * 60e3; // also ask again for events from just before the sync mark
+const MARK_KEY = 'stickerBoard.syncMark';
 
 // JSON with sorted keys, so the same data always compares equal.
 function stable(v) {
@@ -199,6 +210,29 @@ export async function createFirebaseStore(config, familyId, { mirror: localMirro
   let meta = null; // { schemaVersion, settings, kids }
   const events = new Map(); // id -> event, as known in Firestore (including our own pending writes)
   let lastSeen = null; // the last document we loaded, saved or reported
+  let knownRev = null; // the family document's rev, as last seen
+
+  // The sync mark: { family, at (newest syncedAt seen, ms), full (last whole download, ms), rev }.
+  const readMark = () => {
+    try {
+      const m = JSON.parse(localStorage.getItem(MARK_KEY));
+      return m && m.family === familyId ? m : null;
+    } catch {
+      return null;
+    }
+  };
+  const saveMark = (m) => {
+    try {
+      localStorage.setItem(MARK_KEY, JSON.stringify({ ...m, family: familyId }));
+    } catch {}
+  };
+  const eventOf = (d) => {
+    const { syncedAt, ...e } = d.data();
+    return e;
+  };
+  const newest = (docs, after = 0) =>
+    docs.reduce((n, d) => Math.max(n, d.get('syncedAt')?.toMillis?.() || 0), after);
+  const revOf = (d) => d.rev ?? null;
 
   const current = () => (meta ? { ...meta, events: [...events.values()].sort(byTime) } : null);
   const metaOf = (d) => ({ schemaVersion: d.schemaVersion, settings: d.settings, kids: d.kids });
@@ -287,8 +321,9 @@ export async function createFirebaseStore(config, familyId, { mirror: localMirro
           if (f.exists() && !e.empty) {
             checkConnection();
             meta = metaOf(f.data());
+            knownRev = revOf(f.data());
             events.clear();
-            e.forEach((d) => events.set(d.id, d.data()));
+            e.forEach((d) => events.set(d.id, eventOf(d)));
             lastSeen = current();
             store.openedFromCache = true;
             return lastSeen;
@@ -317,8 +352,10 @@ export async function createFirebaseStore(config, familyId, { mirror: localMirro
         return null;
       }
       meta = metaOf(famSnap.data());
+      knownRev = revOf(famSnap.data());
       events.clear();
-      evSnap.forEach((d) => events.set(d.id, d.data()));
+      evSnap.forEach((d) => events.set(d.id, eventOf(d)));
+      if (!evSnap.metadata.fromCache) saveMark({ at: newest(evSnap.docs), full: Date.now(), rev: knownRev });
       lastSeen = current();
       localMirror.save(lastSeen).catch(() => {});
       return lastSeen;
@@ -333,25 +370,34 @@ export async function createFirebaseStore(config, familyId, { mirror: localMirro
       localMirror.save(doc).catch(() => {});
       const ops = [];
       const newMeta = metaOf(doc);
-      if (!meta || stable(newMeta) !== stable(meta)) {
-        meta = newMeta;
-        ops.push((b) => b.set(familyRef, { ...newMeta, updatedAt: F.serverTimestamp() }));
-      }
       const ids = new Set();
       for (const e of doc.events) {
         ids.add(e.id);
         if (!events.has(e.id)) {
           events.set(e.id, e);
-          ops.push((b) => b.set(F.doc(eventsCol, e.id), e));
+          ops.push((b) => b.set(F.doc(eventsCol, e.id), { ...e, syncedAt: F.serverTimestamp() }));
         }
       }
+      let deleted = false;
       if (replace) {
         for (const id of [...events.keys()]) {
           if (!ids.has(id)) {
             events.delete(id);
+            deleted = true;
             ops.push((b) => b.delete(F.doc(eventsCol, id)));
           }
         }
+      }
+      if (deleted) {
+        // Tell the other devices to download the whole history once (they can't see deletions otherwise).
+        knownRev = Date.now();
+        const mark = readMark();
+        if (mark) saveMark({ ...mark, rev: knownRev });
+      }
+      if (deleted || !meta || stable(newMeta) !== stable(meta)) {
+        meta = newMeta;
+        const rev = knownRev;
+        ops.push((b) => b.set(familyRef, { ...newMeta, rev, updatedAt: F.serverTimestamp() }));
       }
       store.remoteEmpty = false;
       lastSeen = doc;
@@ -373,19 +419,57 @@ export async function createFirebaseStore(config, familyId, { mirror: localMirro
         cb(doc);
       };
       const opts = { includeMetadataChanges: true };
+      let stopEvents = () => {};
+      let mode = null; // 'all': the whole history; 'new': only events after the sync mark
+
+      // The whole history (first time on this device, once a day, or after another device deleted events).
+      const listenAll = () => {
+        stopEvents();
+        mode = 'all';
+        stopEvents = F.onSnapshot(eventsCol, opts, (snap) => {
+          heard(snap);
+          if (snap.metadata.hasPendingWrites) return;
+          events.clear();
+          snap.forEach((d) => events.set(d.id, eventOf(d)));
+          if (!snap.metadata.fromCache) saveMark({ at: newest(snap.docs), full: Date.now(), rev: knownRev });
+          emit();
+        }, onBroken);
+      };
+      // Only events that reached the server after the sync mark (this iPad's saved copy has the rest).
+      const listenNew = (since) => {
+        stopEvents();
+        mode = 'new';
+        const q = F.query(eventsCol, F.where('syncedAt', '>', F.Timestamp.fromMillis(Math.max(0, since - OVERLAP_MS))));
+        stopEvents = F.onSnapshot(q, opts, (snap) => {
+          heard(snap);
+          for (const c of snap.docChanges()) {
+            if (c.type === 'removed') events.delete(c.doc.id);
+            else events.set(c.doc.id, eventOf(c.doc));
+          }
+          if (!snap.metadata.fromCache) {
+            const mark = readMark();
+            if (mark) saveMark({ ...mark, at: newest(snap.docs, mark.at) });
+          }
+          if (!snap.metadata.hasPendingWrites) emit();
+        }, onBroken);
+      };
+
       const stopMeta = F.onSnapshot(familyRef, opts, (snap) => {
         heard(snap);
         if (snap.metadata.hasPendingWrites || !snap.exists()) return; // our own write, already applied
         meta = metaOf(snap.data());
+        knownRev = revOf(snap.data());
+        if (!snap.metadata.fromCache) {
+          const mark = readMark();
+          if (mode === 'new' && mark && knownRev !== (mark.rev ?? null)) listenAll(); // events were deleted elsewhere
+          else if (mode === 'all' && mark) saveMark({ ...mark, rev: knownRev });
+        }
         emit();
       }, onBroken);
-      const stopEvents = F.onSnapshot(eventsCol, opts, (snap) => {
-        heard(snap);
-        if (snap.metadata.hasPendingWrites) return;
-        events.clear();
-        snap.forEach((d) => events.set(d.id, d.data()));
-        emit();
-      }, onBroken);
+
+      const mark = readMark();
+      if (mark && Date.now() - mark.full < FULL_EVERY_MS) listenNew(mark.at);
+      else listenAll();
       return () => {
         stopMeta();
         stopEvents();
