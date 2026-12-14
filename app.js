@@ -2,7 +2,7 @@
  * app.js — screens and interactions. Never touches storage directly; it goes through store.js.
  */
 import store from './store.js';
-import { defaultData, normalize, balance, undoneIds, sortedTiers, uid } from './model.js';
+import { defaultData, normalize, balance, undoneIds, sortedTiers, uid, tidyHistory } from './model.js';
 import { EMOJI_GROUPS, suggestEmoji } from './emoji.js';
 import { IDEAS } from './ideas.js';
 import { JAR_STYLES, JAR_FLOOR, JAR_SPAN } from './jars.js';
@@ -40,6 +40,7 @@ const amountText = (e) => `${signed(e) >= 0 ? '+' : '−'}${Math.abs(signed(e))}
 const esc = (s) =>
   String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
+const TIDY_DAYS = 14; // Tidy up history keeps this many days as they are (see tidyUp)
 const kidById = (id) => data.kids.find((k) => k.id === id);
 const tierById = (id) => data.settings.tiers.find((t) => t.id === id);
 const kidHref = (kid, sub = '') => `#/kid/${encodeURIComponent(kid.id)}${sub ? '/' + sub : ''}`;
@@ -543,13 +544,48 @@ async function exportData() {
       download(file);
     }
   } catch (err) {
-    if (err?.name === 'AbortError') return; // closed the share sheet
+    if (err?.name === 'AbortError') return false; // closed the share sheet
     download(file);
   }
   data.settings.lastBackupAt = stamp;
   await commit();
   render();
   toast('✅ Backup exported');
+  return true;
+}
+
+/*
+ * Tidy up the history: the last TIDY_DAYS stay as they are; older entries become one "Stickers from
+ * before" entry per kid (totals stay the same). A backup is exported first. Fewer entries means less to
+ * download and check on every device.
+ */
+function tidyCutoff() {
+  const d = new Date();
+  d.setHours(0, 0, 0, 0);
+  d.setDate(d.getDate() - TIDY_DAYS);
+  return d.toISOString();
+}
+async function tidyUp() {
+  if (!(await requireParent())) return;
+  const preview = tidyHistory(data, tidyCutoff());
+  if (!preview) return toast("⚠️ Couldn't tidy: the totals wouldn't match. Nothing was changed.");
+  if (preview.removed < 50) return toast('✨ The history is already tidy');
+  const totals = data.kids.map((k) => `${k.name} ${balance(data, k.id)}`).join(', ');
+  const ok = await confirmDialog(
+    'Tidy up the history?',
+    `This keeps the last ${TIDY_DAYS} days of history as it is. The ${preview.removed.toLocaleString()} older entries become one “📋 Stickers from before” entry per kid, so everyone keeps the same number of stickers (${totals}). A backup of everything is saved first. The older entries can only come back by importing that backup.`,
+    'Back up & tidy',
+    true
+  );
+  if (!ok) return;
+  if (!(await exportData())) return toast('Tidy-up cancelled: the backup wasn’t saved.');
+  const t = tidyHistory(data, tidyCutoff()); // again, now that the backup date is in
+  if (!t) return toast("⚠️ Couldn't tidy: the totals wouldn't match. Nothing was changed.");
+  data = t.doc;
+  toast('🧹 Tidying… keep the app open for a minute');
+  await commit({ replace: true });
+  render();
+  toast(`✅ Tidied: ${t.removed.toLocaleString()} old entries folded into ${plural(t.carries.length, 'entry').replace('entrys', 'entries')}`);
 }
 
 async function importFile(file) {
@@ -819,6 +855,7 @@ const actions = {
     if (await pinPad(true)) toast('🔒 New PIN saved');
   },
   export: () => exportData(),
+  tidy: () => tidyUp(),
   import: () => document.getElementById('import-file')?.click(),
 };
 
@@ -1410,6 +1447,9 @@ function settingsView() {
           <button class="btn ghost" data-action="import">⬆️ Import backup</button>
         </div>
         <input type="file" id="import-file" accept="application/json,.json" hidden>
+        <h3>🧹 Tidy up history</h3>
+        <p class="hint">${data.events.length.toLocaleString()} history entries. Keeps the last ${TIDY_DAYS} days and folds older entries into one per kid. Sticker counts stay the same, and a backup is saved first.</p>
+        <div class="row start"><button class="btn ghost" data-action="tidy">🧹 Tidy up history</button></div>
       </section>
     </main>`
   );

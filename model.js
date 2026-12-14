@@ -186,3 +186,35 @@ export function balance(d, kidId) {
 }
 
 export const sortedTiers = (d) => [...d.settings.tiers].sort((a, b) => a.cost - b.cost);
+
+/*
+ * Tidies the history: keeps everything from `cutoff` (an ISO time) on as it is, and replaces the older
+ * entries with one "Stickers from before" entry per kid, so every kid's total stays exactly the same.
+ * Kept too: each kid's latest older setting (pref), unless a newer one replaces it. An undo is kept only
+ * if what it undid is kept (otherwise both are folded in).
+ * Returns { doc, removed (how many entries go), carries (the new entries) }, or null if a total would change.
+ */
+export function tidyHistory(d, cutoff) {
+  const recent = (e) => (e.at || '') >= cutoff;
+  const byId = new Map(d.events.map((e) => [e.id, e]));
+  const keep = d.events.filter((e) => recent(e) && (e.type !== 'undo' || (byId.has(e.ref) && recent(byId.get(e.ref)))));
+  const prefKey = (e) => `${e.kidId}|${e.key}`;
+  const keptPrefs = new Set(keep.filter((e) => e.type === 'pref').map(prefKey));
+  const oldPrefs = new Map();
+  for (const e of d.events) {
+    if (e.type !== 'pref' || recent(e) || keptPrefs.has(prefKey(e))) continue;
+    const had = oldPrefs.get(prefKey(e));
+    if (!had || (e.at || '') >= (had.at || '')) oldPrefs.set(prefKey(e), e);
+  }
+  keep.push(...oldPrefs.values());
+  const before = new Date(new Date(cutoff).getTime() - 1000).toISOString();
+  const tidy = { ...d, events: keep };
+  const carries = [];
+  for (const k of d.kids) {
+    const diff = balance(d, k.id) - balance(tidy, k.id);
+    if (diff) carries.push({ id: uid(), type: diff > 0 ? 'earn' : 'adjust', kidId: k.id, amount: diff, label: 'Stickers from before', emoji: '📋', at: before });
+  }
+  const doc = { ...d, events: [...carries, ...keep] };
+  if (d.kids.some((k) => balance(doc, k.id) !== balance(d, k.id))) return null;
+  return { doc, removed: d.events.length - keep.length, carries };
+}

@@ -392,6 +392,15 @@ export async function createFirebaseStore(config, familyId, { copy, preSync }) {
     if (!sync || !famHeard || knownRev !== sync.rev) return;
     const info = (await F.getDoc(snapInfo)).data();
     if (info && (info.rev ?? null) === knownRev && Date.now() - (info.madeAt || 0) < SNAPSHOT_DAYS * 864e5) return;
+    const ops = snapshotOps();
+    if (!ops) return;
+    const b = F.writeBatch(db); // all at once: a device never sees half of a copy
+    ops.forEach((op) => op(b));
+    await b.commit();
+  }
+  // The writes for a bundled copy of this device's history, as it is now (parts first, then info: a device
+  // reading it checks each part belongs to the info it read). null if it's too big.
+  function snapshotOps() {
     const all = [...events.values()].sort(byTime);
     const parts = [];
     let cur = [];
@@ -407,12 +416,10 @@ export async function createFirebaseStore(config, familyId, { copy, preSync }) {
       size += n;
     }
     if (cur.length) parts.push(cur);
-    if (parts.length >= BATCH_LIMIT) return;
+    if (parts.length >= BATCH_LIMIT) return null;
     const id = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 7)}`;
-    const b = F.writeBatch(db); // all at once: a device never sees half of a copy
-    parts.forEach((p, i) => b.set(F.doc(snapCol, `p${i}`), { of: id, json: JSON.stringify(p) }));
-    b.set(snapInfo, { id, parts: parts.length, count: all.length, upTo: sync.at, rev: knownRev, madeAt: Date.now() });
-    await b.commit();
+    const info = { id, parts: parts.length, count: all.length, upTo: sync?.at || 0, rev: knownRev, madeAt: Date.now() };
+    return [...parts.map((p, i) => (b) => b.set(F.doc(snapCol, `p${i}`), { of: id, json: JSON.stringify(p) })), (b) => b.set(snapInfo, info)];
   }
 
   // The board from the server: the bundled copy (about a dozen reads) or, with none, every event.
@@ -495,26 +502,43 @@ export async function createFirebaseStore(config, familyId, { copy, preSync }) {
   }
   // Starts this device's copy again from the server: from the bundled copy, or from every event if there's
   // none (or a copy started from it was still wrong).
-  async function rebuild(why) {
+  // `force`: entries were deleted elsewhere and this copy still has them, so it must start again now; the
+  // device that deleted them writes a new bundled copy straight after, so wait a few minutes for that.
+  let rebuilding = false;
+  async function rebuild(why, force = false) {
+    if (rebuilding) return;
     const c = checks();
     // Not again so soon (and after starting from every event, not for a week: it can't get better than that).
-    if (hoursSince(c.fixAt) < (c.fixWith === 'all' ? 7 * 24 : FIX_HOURS)) return console.warn('Not starting this device’s copy again yet:', why);
+    if (!force && hoursSince(c.fixAt) < (c.fixWith === 'all' ? 7 * 24 : FIX_HOURS)) return console.warn('Not starting this device’s copy again yet:', why);
     console.warn('Starting this device’s copy again:', why);
-    const s = c.fixWith === 'bundle' && hoursSince(c.fixAt) < 30 ? null : await readSnapshot();
-    noteCheck({ fixAt: Date.now(), fixWith: s ? 'bundle' : 'all', at: 0 }); // and check again once it's in
-    if (s) return adoptServer({ list: s.list, at: s.upTo, rev: knownRev });
-    if (hoursSince(c.fullAt) < FULL_HOURS) return;
-    noteCheck({ fullAt: Date.now() });
-    const all = await F.getDocs(eventsCol);
-    adoptServer({ list: all.docs.map(eventOf), at: newest(all.docs), rev: knownRev });
+    rebuilding = true;
+    try {
+      let s = !force && c.fixWith === 'bundle' && hoursSince(c.fixAt) < 30 ? null : await readSnapshot();
+      for (let i = 0; force && !s && i < 6; i++) {
+        await new Promise((r) => setTimeout(r, 40000));
+        s = await readSnapshot();
+      }
+      noteCheck({ fixAt: Date.now(), fixWith: s ? 'bundle' : 'all', at: 0 }); // and check again once it's in
+      if (s) return adoptServer({ list: s.list, at: s.upTo, rev: knownRev });
+      if (!force && hoursSince(c.fullAt) < FULL_HOURS) return;
+      noteCheck({ fullAt: Date.now() });
+      const all = await F.getDocs(eventsCol);
+      adoptServer({ list: all.docs.map(eventOf), at: newest(all.docs), rev: knownRev });
+    } finally {
+      rebuilding = false;
+    }
   }
 
+  // All batches are queued at once: Firestore sends them in order, and keeps the ones not sent yet if the
+  // app closes (they go when it opens again), so a big save (a tidy-up) can't stop halfway.
   async function commitOps(ops) {
+    const commits = [];
     for (let i = 0; i < ops.length; i += BATCH_LIMIT) {
       const batch = F.writeBatch(db);
       ops.slice(i, i + BATCH_LIMIT).forEach((op) => op(batch));
-      await batch.commit();
+      commits.push(batch.commit());
     }
+    await Promise.all(commits);
   }
   const sendEvents = (list) => list.map((e) => (b) => b.set(F.doc(eventsCol, e.id), { ...e, syncedAt: F.serverTimestamp() }));
   if (inMemory) console.info('Firestore is running in memory on this device (low storage space)');
@@ -672,7 +696,7 @@ export async function createFirebaseStore(config, familyId, { copy, preSync }) {
           unsent.add(e.id);
         }
       }
-      const ops = sendEvents(added);
+      const ops = [];
       const deleted = [];
       if (replace) {
         for (const id of [...events.keys()]) {
@@ -684,6 +708,7 @@ export async function createFirebaseStore(config, familyId, { copy, preSync }) {
           }
         }
       }
+      ops.push(...sendEvents(added)); // after the deletions: other devices never see new entries alongside deleted ones
       if (deleted.length) {
         // Tell the other devices which events to delete (they can't see deletions otherwise).
         knownRev = Date.now();
@@ -692,6 +717,9 @@ export async function createFirebaseStore(config, familyId, { copy, preSync }) {
         // The bundled copy still has them: write a new one once these saves have reached the server.
         scheduleCheck(true);
       }
+      // Many entries deleted (a tidy-up): the new bundled copy goes in before the family document says so,
+      // so the other devices start again from it straight away (about a dozen reads).
+      if (deleted.length > MAX_REMOVED && sync) ops.push(...(snapshotOps() || []));
       if (deleted.length || !meta || stable(newMeta) !== stable(meta)) {
         meta = newMeta;
         const fam = { ...newMeta, rev: knownRev, updatedAt: F.serverTimestamp() };
@@ -706,6 +734,9 @@ export async function createFirebaseStore(config, familyId, { copy, preSync }) {
           .then(() => {
             added.forEach((e) => unsent.delete(e.id));
             saveCopy();
+            // Entries were deleted: write a new bundled copy now, so the other devices start from it
+            // (about a dozen reads) instead of downloading every entry.
+            if (deleted.length) writeSnapshotIfDue().catch((err) => console.warn('Could not write the bundled copy', err));
           })
           .catch((err) => {
             console.error('Sync write failed', err);
@@ -730,7 +761,7 @@ export async function createFirebaseStore(config, familyId, { copy, preSync }) {
             knownRemoved.ids.forEach((id) => events.delete(id));
             sync.rev = knownRev;
             saveCopy();
-          } else rebuild('events were deleted on another device').catch((err) => console.warn(err)); // too many to list
+          } else rebuild('events were deleted on another device', true).catch((err) => console.warn(err)); // too many to list
         }
         emit();
         scheduleCheck();
