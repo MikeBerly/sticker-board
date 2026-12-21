@@ -41,7 +41,11 @@ a { color: inherit; text-decoration: none; }
   gap: 12px;
   padding: 16px 24px 8px;
 }
-.topbar h1 { margin: 0; font-size: clamp(24px, 3.4vw, 36px); font-weight: 900; text-align: center; white-space: nowrap; }
+.topbar h1 { margin: 0; font-size: clamp(24px, 3.4vw, 36px); font-weight: 900; text-align: center; max-width: 56vw; }
+/* text that shrinks to fit its box (fitText in app.js) */
+.fit { display: block; min-width: 0; line-height: 1.12; overflow-wrap: normal; }
+.btn.back { max-width: 30vw; }
+.btn.back .fit { overflow: hidden; white-space: nowrap; }
 .tb-left { justify-self: start; }
 .tb-right { justify-self: end; display: flex; gap: 10px; align-items: center; }
 
@@ -94,8 +98,33 @@ a { color: inherit; text-decoration: none; }
   border-radius: 50%;
 }
 .kid-name { font-size: clamp(30px, 4vw, 42px); font-weight: 900; flex: 1; }
+.kid-head .kid-name { min-width: 0; }
 .total b { font-size: clamp(48px, 6vw, 64px); font-weight: 900; color: var(--kid); }
 .status { margin: 0; font-size: clamp(17px, 2.2vw, 22px); font-weight: 800; text-align: center; color: var(--muted); }
+
+/* More than two kids: smaller cards so every jar fits on the screen at once.
+   3 or 4 kids sit in one row (2 x 2 for 4 in portrait); 5 or 6 in rows of 3 (rows of 2 in portrait). */
+.board[data-n="3"], .board[data-n="4"], .board[data-n="5"], .board[data-n="6"] { gap: 14px; padding: 8px 14px 20px; --rows: 1; }
+.board[data-n="3"] { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.board[data-n="4"] { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.board[data-n="5"], .board[data-n="6"] { grid-template-columns: repeat(3, minmax(0, 1fr)); --rows: 2; }
+.board.many .kid-card { gap: 8px; padding: 12px; border-width: 5px; min-width: 0; }
+.board.many .kid-head { gap: 8px; min-height: 66px; }
+.board.many .avatar { font-size: 34px; width: 54px; height: 54px; }
+.board.many .kid-name { font-size: clamp(20px, 2.6vw, 30px); }
+.board.many .total b { font-size: clamp(32px, 4vw, 46px); }
+.board.many .status { font-size: clamp(14px, 1.7vw, 18px); }
+.board[data-n="3"] .kid-card .jar, .board[data-n="4"] .kid-card .jar, .board[data-n="5"] .kid-card .jar, .board[data-n="6"] .kid-card .jar {
+  max-height: max(150px, calc((100dvh - 110px) / var(--rows) - 150px));
+}
+@media (orientation: portrait) {
+  .board[data-n="4"] { grid-template-columns: repeat(2, minmax(0, 1fr)); --rows: 2; }
+  .board[data-n="5"], .board[data-n="6"] { grid-template-columns: repeat(2, minmax(0, 1fr)); --rows: 3; }
+  .board[data-n="3"] { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+@media (max-width: 600px) {
+  .board[data-n="3"], .board[data-n="4"], .board[data-n="5"], .board[data-n="6"] { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
 
 /* ---------- potion jar ---------- */
 .jar { display: block; width: 100%; height: auto; overflow: visible; margin: 0 auto; }
@@ -218,6 +247,8 @@ input[type='color'] { width: 64px; height: 48px; border: 2px solid var(--line); 
 .tier-row .tier-emoji { font-size: 32px; }
 .tier-name { width: 90px; }
 .danger-zone { margin-top: 20px; padding-top: 14px; border-top: 2px dashed var(--line); text-align: right; }
+.sound-row { display: flex; gap: 12px; align-items: end; flex-wrap: wrap; margin-top: 12px; }
+.sound-row label { display: grid; gap: 4px; font-weight: 800; }
 .check { display: flex; gap: 10px; align-items: center; font-size: 18px; margin-top: 16px; }
 .check input { width: 26px; height: 26px; }
 .backup-status { font-weight: 800; margin: 0 0 12px; }

@@ -390,33 +390,70 @@ function celebrate(emoji, count = 18) {
 let audioCtx;
 function getAudio() {
   try {
-    audioCtx ||= new (window.AudioContext || window.webkitAudioContext)();
-    if (audioCtx.state === 'suspended') audioCtx.resume();
+    // Play even when the iPad is set to silent (Safari otherwise mutes web sounds with the ringer off).
+    if (navigator.audioSession && navigator.audioSession.type !== 'playback') navigator.audioSession.type = 'playback';
+  } catch {}
+  try {
+    if (!audioCtx || audioCtx.state === 'closed') audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    // After the app has been in the background, iPad leaves sound 'suspended' or 'interrupted': wake it up.
+    if (audioCtx.state !== 'running') audioCtx.resume().catch(() => {});
   } catch {
     audioCtx = null;
   }
   return audioCtx;
 }
-// iPad only allows sound after a tap, so warm up audio on any touch.
-document.addEventListener('pointerdown', getAudio, { passive: true });
+// iPad only allows sound after a tap, so warm up audio on every touch (a silent blip unlocks it for good).
+document.addEventListener(
+  'pointerdown',
+  () => {
+    const ctx = getAudio();
+    if (!ctx || ctx.__unlocked) return;
+    try {
+      const src = ctx.createBufferSource();
+      src.buffer = ctx.createBuffer(1, 1, 22050);
+      src.connect(ctx.destination);
+      src.start(0);
+      ctx.__unlocked = true;
+    } catch {}
+  },
+  { passive: true }
+);
+document.addEventListener('visibilitychange', () => { if (!document.hidden && audioCtx) audioCtx.resume?.().catch(() => {}); });
 
-function chime(notes = [523.25, 659.25, 783.99, 1046.5]) {
-  if (!data.settings.sound) return;
+/* Sticker sounds: a parent picks one in Settings. Each has its own tune for a new sticker, and its own
+   instrument for the other little tunes (prizes and so on). */
+const SOUNDS = [
+  { id: 'chime', name: '🔔 Chime', notes: [523.25, 659.25, 783.99, 1046.5], wave: 'triangle', gap: 0.09, len: 0.35, vol: 0.22 },
+  { id: 'bells', name: '🛎️ Bells', notes: [1046.5, 1318.5, 1568, 2093], wave: 'sine', gap: 0.14, len: 1.1, vol: 0.18, ring: 2.76 },
+  { id: 'xylo', name: '🎹 Xylophone', notes: [523.25, 587.33, 659.25, 783.99, 880, 1046.5], wave: 'sine', gap: 0.07, len: 0.22, vol: 0.26, ring: 4 },
+  { id: 'pop', name: '🫧 Bubble pops', notes: [400, 520, 680], wave: 'sine', gap: 0.12, len: 0.13, vol: 0.3, sweep: 2.2 },
+  { id: 'magic', name: '🪄 Magic sparkle', notes: [1318.5, 1568, 1760, 2093, 2349, 2637, 3136, 3520], wave: 'sine', gap: 0.045, len: 0.5, vol: 0.12, ring: 2 },
+  { id: 'coin', name: '🪙 Coin', notes: [987.77, 1318.5], wave: 'square', gap: 0.08, len: 0.32, vol: 0.09 },
+  { id: 'fanfare', name: '🎺 Ta-da!', notes: [523.25, 523.25, 523.25, 698.46], wave: 'sawtooth', gap: 0.13, len: 0.28, vol: 0.1, last: 0.7 },
+];
+const soundStyle = () => SOUNDS.find((s) => s.id === data?.settings.soundStyle) || SOUNDS[0];
+
+function chime(notes, { force = false, style = soundStyle() } = {}) {
+  if (!data.settings.sound && !force) return;
   const ctx = getAudio();
   if (!ctx) return;
-  const t0 = ctx.currentTime + 0.02;
-  notes.forEach((f, i) => {
-    const o = ctx.createOscillator();
-    const g = ctx.createGain();
-    const t = t0 + i * 0.09;
-    o.type = 'triangle';
-    o.frequency.value = f;
-    g.gain.setValueAtTime(0.0001, t);
-    g.gain.exponentialRampToValueAtTime(0.22, t + 0.02);
-    g.gain.exponentialRampToValueAtTime(0.0001, t + 0.35);
-    o.connect(g).connect(ctx.destination);
-    o.start(t);
-    o.stop(t + 0.4);
+  const s = style, list = notes || s.notes, t0 = ctx.currentTime + 0.03;
+  list.forEach((f, i) => {
+    const t = t0 + i * s.gap, len = i === list.length - 1 && s.last ? s.last : s.len;
+    const voice = (freq, vol) => {
+      const o = ctx.createOscillator(), g = ctx.createGain();
+      o.type = s.wave;
+      o.frequency.setValueAtTime(freq, t);
+      if (s.sweep) o.frequency.exponentialRampToValueAtTime(freq * s.sweep, t + len);
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.exponentialRampToValueAtTime(vol, t + 0.012);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + len);
+      o.connect(g).connect(ctx.destination);
+      o.start(t);
+      o.stop(t + len + 0.05);
+    };
+    voice(f, s.vol);
+    if (s.ring) voice(f * s.ring, s.vol * 0.25); // a bright overtone for bells and xylophone
   });
 }
 
@@ -643,6 +680,7 @@ app.addEventListener('submit', async (e) => {
 });
 
 const actions = {
+  'test-sound': () => chime(null, { force: true }),
   'open-settings': async () => {
     if (await requireParent()) location.hash = '#/settings';
   },
@@ -916,6 +954,11 @@ app.addEventListener('change', async (e) => {
     }
     case 'item-tier': item.tier = t.value; break;
     case 'sound': data.settings.sound = t.checked; break;
+    case 'sound-style': {
+      data.settings.soundStyle = t.value;
+      chime(null, { force: true }); // let the parent hear it
+      break;
+    }
     case 'fish-name':
     case 'fish-look':
     case 'fish-tank':
@@ -948,11 +991,35 @@ function topbar(left, title, right = '') {
   const lock = isUnlocked() ? '<button class="pill" data-action="lock">🔓 Lock</button>' : '';
   return `<header class="topbar">
     <div class="tb-left">${left}</div>
-    <h1>${title}</h1>
+    <h1 class="fit" data-lines="2">${title}</h1>
     <div class="tb-right">${lock}${right}</div>
   </header>`;
 }
-const back = (href, label) => `<a class="btn ghost back" href="${href}">‹ ${esc(label)}</a>`;
+const back = (href, label) => `<a class="btn ghost back" href="${href}"><span class="fit" data-lines="1">‹ ${esc(label)}</span></a>`;
+
+/* ---------- long names: wrap, then shrink until they fit their box ---------- */
+// Elements with class "fit" keep their normal size when they fit; otherwise the text gets smaller (to 45% at
+// most) until it fits in data-lines lines with no word sticking out. Runs after every render and on resize.
+function fitText(el) {
+  el.style.fontSize = '';
+  el.style.overflowWrap = '';
+  const base = parseFloat(getComputedStyle(el).fontSize), lines = +el.dataset.lines || 2;
+  const fits = () => {
+    const lh = parseFloat(getComputedStyle(el).lineHeight) || parseFloat(el.style.fontSize || base) * 1.15;
+    return el.scrollWidth <= el.clientWidth + 1 && el.scrollHeight <= lh * lines + 2;
+  };
+  let size = base;
+  while (!fits() && size > base * 0.45) {
+    size *= 0.92;
+    el.style.fontSize = size + 'px';
+  }
+  if (!fits()) el.style.overflowWrap = 'anywhere'; // one very long word: let it break
+}
+function fitAll() {
+  for (const el of app.querySelectorAll('.fit')) fitText(el);
+}
+addEventListener('resize', () => requestAnimationFrame(fitAll));
+document.fonts?.ready.then(fitAll);
 
 function statusText(bal) {
   const tiers = sortedTiers(data);
@@ -1018,7 +1085,7 @@ function boardView() {
       return `<a class="kid-card" href="${kidHref(kid)}" style="--kid:${kid.color}">
         <div class="kid-head">
           <span class="avatar">${esc(kid.avatar)}</span>
-          <span class="kid-name">${esc(kid.name)}</span>
+          <span class="kid-name fit" data-lines="2">${esc(kid.name)}</span>
           <span class="total"><b>${Math.max(bal, 0)}</b></span>
         </div>
         ${jarHTML(kid, bal)}
@@ -1028,7 +1095,7 @@ function boardView() {
     .join('');
   return (
     topbar('', '⭐ Sticker Board', '<button class="icon-btn" data-action="open-settings" aria-label="Parent settings">⚙️</button>') +
-    `<main class="board">${cards || '<p class="empty">Tap ⚙️ to add a kid.</p>'}</main>`
+    `<main class="board${data.kids.length > 2 ? ' many' : ''}" data-n="${Math.min(data.kids.length, 6)}">${cards || '<p class="empty">Tap ⚙️ to add a kid.</p>'}</main>`
   );
 }
 
@@ -1423,6 +1490,11 @@ function settingsView() {
         <p class="hint">The PIN is needed to award stickers, redeem prizes and open settings. After you enter it, it stays unlocked for ${UNLOCK_MINUTES} minutes.</p>
         <button class="btn ghost small" data-action="change-pin">Change PIN</button>
         <label class="check"><input type="checkbox" data-field="sound" ${data.settings.sound ? 'checked' : ''}> Play a sound when stickers are awarded</label>
+        <div class="sound-row">
+          <label>Sound <select class="field" data-field="sound-style">${SOUNDS.map((s) => `<option value="${s.id}" ${s.id === soundStyle().id ? 'selected' : ''}>${s.name}</option>`).join('')}</select></label>
+          <button class="btn ghost" data-action="test-sound">▶︎ Play</button>
+        </div>
+        <p class="hint">No sound? Check the iPad volume, and that the mute button in Control Center is off.</p>
       </section>
       <section class="panel">
         <h2>🪥 Brushing</h2>
@@ -1606,6 +1678,7 @@ function render() {
     html = settingsView();
   } else html = boardView();
   app.innerHTML = html;
+  fitAll();
   window.__appStarted = true; // tells index.html the app is up, so it won't show its "didn't load" screen
   pop = null;
 }
