@@ -6,7 +6,9 @@ import { defaultData, normalize, balance, undoneIds, sortedTiers, uid, tidyHisto
 import { EMOJI_GROUPS, suggestEmoji } from './emoji.js';
 import { IDEAS } from './ideas.js';
 import { JAR_STYLES, JAR_FLOOR, JAR_SPAN } from './jars.js';
-import { createFun, speechOn, setSpeech, say as speak } from './fun.js';
+import { createFun } from './fun.js';
+import { getAudio } from './sound.js';
+import { speechOn, setSpeech, say as speak } from './speech.js';
 import { FISH_LOOKS, FISH_TANKS, FISH_DECOR, fishFor, startFishFeeding } from './fish.js';
 
 const UNLOCK_MINUTES = 5;
@@ -386,39 +388,6 @@ function celebrate(emoji, count = 18) {
   document.body.append(layer);
   setTimeout(() => layer.remove(), 3000);
 }
-
-let audioCtx;
-function getAudio() {
-  try {
-    // Play even when the iPad is set to silent (Safari otherwise mutes web sounds with the ringer off).
-    if (navigator.audioSession && navigator.audioSession.type !== 'playback') navigator.audioSession.type = 'playback';
-  } catch {}
-  try {
-    if (!audioCtx || audioCtx.state === 'closed') audioCtx = new (window.AudioContext || window.webkitAudioContext)();
-    // After the app has been in the background, iPad leaves sound 'suspended' or 'interrupted': wake it up.
-    if (audioCtx.state !== 'running') audioCtx.resume().catch(() => {});
-  } catch {
-    audioCtx = null;
-  }
-  return audioCtx;
-}
-// iPad only allows sound after a tap, so warm up audio on every touch (a silent blip unlocks it for good).
-document.addEventListener(
-  'pointerdown',
-  () => {
-    const ctx = getAudio();
-    if (!ctx || ctx.__unlocked) return;
-    try {
-      const src = ctx.createBufferSource();
-      src.buffer = ctx.createBuffer(1, 1, 22050);
-      src.connect(ctx.destination);
-      src.start(0);
-      ctx.__unlocked = true;
-    } catch {}
-  },
-  { passive: true }
-);
-document.addEventListener('visibilitychange', () => { if (!document.hidden && audioCtx) audioCtx.resume?.().catch(() => {}); });
 
 /* Sticker sounds: a parent picks one in Settings. Each has its own tune for a new sticker, and its own
    instrument for the other little tunes (prizes and so on). */
@@ -1137,7 +1106,7 @@ function kidView(kid) {
             ? ''
             : `<span class="jobs-fun"><a class="btn ghost small" href="${kidHref(kid, 'brush')}">🪥 Brush</a><button class="btn ghost small" data-action="play-start" data-kid="${esc(kid.id)}">🎈 Pretend</button><a class="btn ghost small" href="${GAME_ROOM_URL}">🎮 Games</a></span>`
         }</div>
-        ${jobs}
+        <div class="job-list">${jobs}</div>
       </section>
     </main>`
   );

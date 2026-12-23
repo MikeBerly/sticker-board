@@ -16,56 +16,9 @@
  * Spoken instructions can be turned off per iPad in Settings.
  */
 
-const fmtTime = (s) => `${Math.floor(s / 60)}:${String(Math.max(0, Math.floor(s % 60))).padStart(2, '0')}`;
+import { say, hush } from './speech.js';
 
-/* ---------- speech (per iPad) ---------- */
-const SPEAK_KEY = 'stickerBoard.speak';
-export function speechOn() {
-  try {
-    return localStorage.getItem(SPEAK_KEY) !== 'off';
-  } catch {
-    return true;
-  }
-}
-export function setSpeech(on) {
-  try {
-    localStorage.setItem(SPEAK_KEY, on ? 'on' : 'off');
-  } catch {
-    // private mode: speech stays on
-  }
-}
-let voice = null;
-function findVoice() {
-  const voices = window.speechSynthesis?.getVoices?.() || [];
-  voice =
-    voices.find((v) => /^en[-_]CA/i.test(v.lang)) ||
-    voices.find((v) => /^en[-_]US/i.test(v.lang) && /samantha|ava|allison|karen/i.test(v.name)) ||
-    voices.find((v) => /^en/i.test(v.lang)) ||
-    null;
-}
-if (window.speechSynthesis) {
-  findVoice();
-  window.speechSynthesis.addEventListener?.('voiceschanged', findVoice);
-}
-export function say(text) {
-  if (!text || !speechOn() || !window.speechSynthesis) return;
-  try {
-    window.speechSynthesis.cancel();
-    const u = new SpeechSynthesisUtterance(text);
-    if (voice) u.voice = voice;
-    u.lang = voice?.lang || 'en-US';
-    u.rate = 0.92;
-    u.pitch = 1.08;
-    window.speechSynthesis.speak(u);
-  } catch {
-    // no voice on this device
-  }
-}
-const hush = () => {
-  try {
-    window.speechSynthesis?.cancel();
-  } catch {}
-};
+const fmtTime = (s) => `${Math.floor(s / 60)}:${String(Math.max(0, Math.floor(s % 60))).padStart(2, '0')}`;
 
 /* ---------- the module ---------- */
 export function createFun(ctx) {
