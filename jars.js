@@ -12,6 +12,7 @@
  */
 
 import { drawFishTank } from './fish.js';
+import { DINOS, dinoSVG } from './dino-art.js';
 
 export const JAR_FLOOR = 258; // where an empty jar's fill sits
 export const JAR_SPAN = 162; // how far the fill rises to reach the top prize
@@ -406,10 +407,83 @@ export const JAR_STYLES = {
         <text class="j-emo" x="214" y="257" font-size="16">${hi ? STAGES[Math.min(st + 1, 4)][0] : '⭐'}</text>`;
     }),
   },
+
+  /* The dinosaur jars do something for every single sticker (bal > prevBal), whatever the prizes cost. */
+  dinoparade: {
+    name: 'Dino parade',
+    draw: (a) => scene(a, ({ n, prev, color, bal, prevBal, full }) => {
+      const PER = 6, spots = Array.from({ length: Math.min(n, 30) }, (_, i) => ({ i, x: 2 + (i % PER) * 38 + (Math.floor(i / PER) % 2 ? 6 : 0), y: 238 - Math.floor(i / PER) * 22 }));
+      const crowd = spots.reverse().map(({ i, x, y }) => dinoAt(DINOS[i % DINOS.length].id, x, y, 42, i >= prev ? 'j-drop' : '')).join('');
+      const star = DINOS[Math.max(bal - 1, 0) % DINOS.length], fresh = bal > prevBal;
+      return `<rect width="240" height="280" fill="#d9f2ff"/>
+        <circle cx="212" cy="66" r="17" fill="#ffd84d"/>
+        <path d="M0,128 Q50,84 110,122 T240,110 V280 H0Z" fill="#b9e29a"/><path d="M0,154 Q90,126 240,150 V280 H0Z" fill="#8fcf6d"/>
+        <circle cx="120" cy="84" r="58" fill="#fff" opacity=".6"/>
+        ${bal > 0 ? `<g class="${fresh ? 'j-pop' : ''}">${dinoAt(star.id, 58, 141, 126, 'j-hop')}</g>` : `<g opacity=".16" style="filter:brightness(0)">${dinoAt('trex', 58, 141, 126)}</g>`}
+        <text x="120" y="24" text-anchor="middle" font-size="${full ? 21 : star.name.length > 14 && bal > 0 ? 17 : 20}" font-weight="900" fill="${full ? shade(color, 0.3) : '#2b2238'}">${full ? 'DINO PARTY! 🎉' : bal > 0 ? star.name : 'Who is coming?'}</text>
+        ${crowd}${fresh ? puffs('🦴', 120, 90) : ''}`;
+    }),
+  },
+
+  feedtrex: {
+    name: 'Feed the T. rex',
+    draw: (a) => scene(a, ({ n, prev, color, bal, prevBal, top, got, tiers, full }) => {
+      const grow = Math.min(bal / top, 1), w = 96 + 124 * grow, x = 116 - w / 2, h = w * (238 / 304), fresh = bal > prevBal;
+      const big = fresh && got > tiers.filter((t) => prevBal >= t.cost).length; // just reached a prize
+      const bones = Array.from({ length: Math.min(n, 30) }, (_, i) => `<text class="j-emo ${i >= prev ? 'j-pop' : ''}" x="${16 + (i % 15) * 14.8}" y="${270 - Math.floor(i / 15) * 15}" font-size="12">🦴</text>`).join('');
+      const words = full ? 'I AM HUGE! ROAR!' : big ? 'ROAR!' : bal > 0 ? ['Yum!', 'More, please!', 'Chomp chomp!', 'Getting bigger!'][bal % 4] : "I'm hungry!";
+      const mouth = [x + w * 0.8, 240 - h * 0.62];
+      return `<rect width="240" height="280" fill="#fff3d9"/>
+        <circle cx="38" cy="66" r="20" fill="#ffb84d"/>
+        <path d="M0,190 Q60,150 120,184 T240,172 V280 H0Z" fill="#c9dd8a"/><path d="M0,226 Q120,206 240,226 V280 H0Z" fill="#a3c463"/>
+        ${big || full ? `<circle class="j-pop" cx="120" cy="150" r="96" fill="${tint(color, 0.55)}" opacity=".7"/>` : ''}
+        <g class="${fresh ? 'j-chomp' : ''}">${dinoAt('trex', x, 242, w, full ? 'j-hop' : '')}</g>
+        ${full ? `<text class="j-emo j-pop" x="${(x + w * 0.77).toFixed(1)}" y="${(242 - h - 6).toFixed(1)}" font-size="34">👑</text>` : ''}
+        ${bones}
+        ${fresh ? `<text class="j-emo j-feed" x="${mouth[0].toFixed(1)}" y="${mouth[1].toFixed(1)}" font-size="34">${['🍖', '🍗', '🥩'][bal % 3]}</text>` : ''}
+        <text x="120" y="28" text-anchor="middle" font-size="20" font-weight="900" fill="#2b2238">${words}</text>`;
+    }),
+  },
+
+  volcano: {
+    name: 'Volcano',
+    draw: (a) => scene(a, ({ color, key, bal, prevBal, top, got, full }) => {
+      const at = (b) => 238 - 132 * Math.min(Math.max(b, 0) / top, 1), y = at(bal), fresh = bal > prevBal;
+      const CONE = 'M16,240 C54,220 74,150 88,104 Q120,116 152,104 C166,150 186,220 224,240 Z';
+      let wave = `M-60,${y}`;
+      for (let i = 0; i < 6; i++) wave += ' q15,-7 30,0 t30,0';
+      const bubbles = bal > 0 ? [0, 1, 2, 3].map((i) => `<circle class="bubble" cx="${88 + i * 21}" cy="236" r="${4 + (i % 2) * 2}" fill="#ffe08a" style="--rise:${(y - 226).toFixed(1)}px;animation-delay:${i * 0.7}s"/>`).join('') : '';
+      const pals = ['triceratops', 'stegosaurus', 'brachiosaurus', 'trex'].slice(0, Math.min(got, 4)).map((id, i) => dinoAt(id, [2, 178, 54, 124][i], [274, 274, 278, 278][i], 60, full ? 'j-hop' : '')).join('');
+      const fire = full
+        ? `<g class="${prevBal < top ? 'j-pop' : ''}"><path d="M94,106 C84,60 52,54 40,78 C62,72 72,90 78,108 M146,106 C156,60 188,54 200,78 C178,72 168,90 162,108 M108,106 C106,54 112,34 120,30 C128,34 134,54 132,106Z" fill="#ff7a1a" stroke="#ffcf33" stroke-width="4" stroke-linejoin="round"/></g>
+          <path d="M92,104 Q88,150 74,176 M148,104 Q154,146 168,170" stroke="#ff7a1a" stroke-width="12" stroke-linecap="round" fill="none"/>`
+        : bal > 0 ? [0, 1, 2].map((i) => `<circle class="j-steam" cx="${108 + i * 12}" cy="92" r="${7 + i}" fill="#cfd4de" style="animation-delay:${i * 0.8}s"/>`).join('') : '';
+      return `<defs><clipPath id="cone-${key}"><path d="${CONE}"/></clipPath></defs>
+        <rect width="240" height="280" fill="${full ? '#ffd3b0' : '#cfeeff'}"/>
+        <path d="M0,238 Q120,220 240,238 V280 H0Z" fill="#8fcf6d"/>
+        ${fire}
+        <path d="${CONE}" fill="#8a6a5c"/>
+        <g clip-path="url(#cone-${key})"><g class="liquid" style="--from:${(at(prevBal) - y).toFixed(1)}px"><path class="wave" d="${wave} V300 H-60Z" fill="#ff7a1a"/><rect y="${y + 10}" width="240" height="200" fill="#f4511e" opacity=".55"/>${bubbles}</g></g>
+        <path d="${CONE}" fill="none" stroke="#5b4038" stroke-width="6" stroke-linejoin="round"/>
+        <path d="M88,104 Q120,116 152,104" stroke="${color}" stroke-width="8" stroke-linecap="round" fill="none"/>
+        <g class="${fresh ? 'j-hop' : ''}"><circle cx="104" cy="172" r="10" fill="#fff"/><circle cx="138" cy="172" r="10" fill="#fff"/><circle cx="106" cy="172" r="5" fill="#2b2238"/><circle cx="140" cy="172" r="5" fill="#2b2238"/>
+          ${full ? '<ellipse cx="121" cy="200" rx="13" ry="11" fill="#2b2238"/>' : `<path d="M108,194 q13,${bal > 0 ? 14 : 6} 26,0" stroke="#2b2238" stroke-width="5" fill="none" stroke-linecap="round"/>`}</g>
+        ${pals}${fresh ? puffs('🔥', 120, 92) : ''}
+        <text x="120" y="24" text-anchor="middle" font-size="20" font-weight="900" fill="#2b2238">${full ? 'KABOOM! 🎉' : bal / top > 0.75 ? 'Nearly time…' : bal / top > 0.35 ? 'Rumble, rumble!' : bal > 0 ? 'Bubble, bubble!' : 'Shhh… sleeping'}</text>`;
+    }),
+  },
 };
 
+// A dinosaur standing at (x, y = its feet), w wide.
+const dinoAt = (id, x, y, w, cls = '') => {
+  const h = (w * 238) / 304;
+  return `<g class="${cls}">${dinoSVG(id).replace('<svg ', `<svg x="${x.toFixed(1)}" y="${(y - h * 0.97).toFixed(1)}" width="${w.toFixed(1)}" height="${h.toFixed(1)}" `)}</g>`;
+};
+// Little things that fly up when a sticker lands.
+const puffs = (em, x, y) => [-34, 0, 34].map((d, i) => `<text class="j-emo j-float" x="${x + d}" y="${y}" font-size="20" style="animation-delay:${i * 0.12}s">${em}</text>`).join('');
+
 /*
- * Picture styles (treasure chest, sky, caterpillar, pizza, castle, dragon) count things instead of filling
+ * Picture styles (treasure chest, sky, caterpillar, pizza, castle, dragon, dinosaurs) count things instead of filling
  * to a height. Progress is scaled so the top prize always means "30" in the picture, whatever the prize
  * costs are, and the prize tags stack down the right side instead of the dashed lines.
  */
@@ -417,7 +491,7 @@ function scene({ key, color, bal, prevBal = bal, tiers = [], top }, body) {
   const count = (b) => (b > 0 ? Math.max(1, Math.round((Math.min(b, top * 1.2) / top) * 30)) : 0);
   const got = tiers.filter((t) => bal >= t.cost).length;
   const T = tiers.map((t) => [Math.max(1, Math.round((t.cost / top) * 30)), t.emoji]);
-  const inner = body({ n: count(bal), prev: count(prevBal), color, key, T, tiers, got, bal, prevBal, full: bal >= top });
+  const inner = body({ top, n: count(bal), prev: count(prevBal), color, key, T, tiers, got, bal, prevBal, full: bal >= top });
   const tags = tiers
     .map((t, i) => {
       const ok = bal >= t.cost;
