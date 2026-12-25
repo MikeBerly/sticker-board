@@ -10,7 +10,7 @@ const other = async (f) => {
   const r = await fetch(`https://raw.githubusercontent.com/mikeberly/${OTHER}/main/${f}`);
   return r.ok ? r.text() : null;
 };
-for (const f of ['sound.js', 'speech.js', 'fish.js'])
+for (const f of ['sound.js', 'speech.js', 'fish.js', 'dino-art.js'])
   test(`${f} is the same in both apps`, async (t) => {
     const theirs = await other(f);
     if (theirs == null) return t.skip(`not in ${OTHER} yet`);

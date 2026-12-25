@@ -2,9 +2,9 @@
 // next launch); the saved copy is used only when offline or when the network is very slow.
 // Bump CACHE when the list of FILES changes. Only this app's own old copies are cleared: the Sticker Board
 // and the Game Room share one web address, so they share one set of saved copies.
-const CACHE = 'sticker-board-v49';
+const CACHE = 'sticker-board-v50';
 const FILES = [
-  './', './index.html', './styles.css', './app.js', './model.js', './store.js', './emoji.js', './ideas.js', './jars.js', './fish.js', './fun.js', './sound.js', './speech.js', './firebase-config.js', './firebase-store.js',
+  './', './index.html', './styles.css', './app.js', './model.js', './store.js', './emoji.js', './ideas.js', './jars.js', './dino-art.js', './fish.js', './fun.js', './sound.js', './speech.js', './firebase-config.js', './firebase-store.js',
   './manifest.webmanifest', './icon.svg', './icon-180.png', './icon-512.png',
 ];
 const NETWORK_WAIT_MS = 4000; // after this, fall back to the saved copy

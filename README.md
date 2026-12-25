@@ -10,7 +10,7 @@ A sticker reward board for Shae and Ellis. It runs as a web app, works offline, 
 | `styles.css` | Colors, sizes and layout |
 | `app.js` | The screens: board, kid page, prizes, history, settings |
 | `fun.js` | The toothbrush timer, and stickers sent from the other iPad |
-| `jars.js`, `fish.js` | The sticker jar styles, including the fish tank jar |
+| `jars.js`, `fish.js`, `dino-art.js` | The sticker jar styles, including the fish tank and the dinosaur jars (the drawings are the Game Room's) |
 | `model.js` | The shape of the data, the starter data and the sticker math |
 | `emoji.js` | Icon picker choices, and the words that suggest each icon |
 | `store.js` | **The only file that saves or loads data.** Swap this file to add sync. |
