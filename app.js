@@ -2,7 +2,7 @@
  * app.js — screens and interactions. Never touches storage directly; it goes through store.js.
  */
 import store from './store.js';
-import { defaultData, normalize, balance, undoneIds, sortedTiers, uid, tidyHistory } from './model.js';
+import { defaultData, normalize, backToZero, balance, undoneIds, sortedTiers, uid, tidyHistory } from './model.js';
 import { EMOJI_GROUPS, suggestEmoji } from './emoji.js';
 import { IDEAS } from './ideas.js';
 import { JAR_STYLES, JAR_FLOOR, JAR_SPAN } from './jars.js';
@@ -451,6 +451,8 @@ async function award(kid, job) {
   if (!kid || !job) return;
   if (!(await requireParent())) return;
   const before = Math.max(balance(data, kid.id), 0);
+  const fix = backToZero(data, kid.id, nowIso());
+  if (fix) data.events.push(fix);
   const ev = { id: uid(), type: 'earn', kidId: kid.id, amount: job.stickers, label: job.name, emoji: job.emoji, at: nowIso() };
   data.events.push(ev);
   await commit();
@@ -1058,7 +1060,7 @@ function boardView() {
           <span class="total"><b>${Math.max(bal, 0)}</b></span>
         </div>
         ${jarHTML(kid, bal)}
-        <p class="status">${esc(statusText(bal))}</p>
+        <p class="status">${esc(statusText(Math.max(bal, 0)))}</p>
       </a>`;
     })
     .join('');

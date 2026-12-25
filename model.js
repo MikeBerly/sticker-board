@@ -185,6 +185,19 @@ export function balance(d, kidId) {
   return total;
 }
 
+/*
+ * A total can drop below zero (stickers undone after they were spent, or two iPads setting the count at once),
+ * and shows as 0. New stickers would then seem to do nothing until they made up the difference, so an award adds
+ * this entry first: it brings the total back to zero. Null when the total isn't below zero.
+ * Its id comes from the kid's latest entry, so two iPads doing this at once make the same entry, not two.
+ */
+export function backToZero(d, kidId, at = new Date().toISOString()) {
+  const total = balance(d, kidId);
+  if (total >= 0) return null;
+  const last = d.events.filter((e) => e.kidId === kidId && e.type !== 'pref').reduce((a, e) => (!a || `${e.at}${e.id}` > `${a.at}${a.id}` ? e : a), null);
+  return { id: `zero-${last.id}`, type: 'adjust', kidId, amount: -total, label: 'Back to zero', emoji: '⚖️', at };
+}
+
 export const sortedTiers = (d) => [...d.settings.tiers].sort((a, b) => a.cost - b.cost);
 
 /*
