@@ -45,7 +45,7 @@ const SDK = 'https://www.gstatic.com/firebasejs/12.19.0';
 const BATCH_LIMIT = 400;
 const LOAD_WAIT_MS = 6000; // no answer from the server in this long: offline, so open with what this device has
 const LOAD_MAX_MS = 90000; // the server answered, but downloading the board takes longer than this: give up
-const HEAL_DAYS = 3; // stamp this device's events from the last few days that have no syncedAt
+const HEAL_DAYS = 45; // stamp this device's events from the last few days that have no syncedAt
 const MAX_REMOVED = 2000; // list deleted ids on the family document up to this many
 const SNAPSHOT_DAYS = 7; // write a new bundled copy of the history this often
 const SNAPSHOT_PART_CHARS = 600000; // per document (Firestore allows about 1 MB)
@@ -422,13 +422,22 @@ export async function createFirebaseStore(config, familyId, { copy, preSync }) {
     sync = s ? { at: s.at || 0, rev: s.rev ?? null } : null;
     if (sync) knownRev = sync.rev;
   }
+  // Entries without a syncedAt never reach a device that asks for what's new, so its totals differ from the
+  // others'. After downloading every entry, stamp those.
+  function stampOld() {
+    if (!unstamped.length || !report) return;
+    const list = unstamped;
+    unstamped = [];
+    return commitOps(list.map((id) => (b) => b.update(F.doc(eventsCol, id), { syncedAt: F.serverTimestamp() }))).catch((err) => console.warn('Could not stamp recent events', err));
+  }
   // The server's list of kids replaces this device's. Kids who are gone from it are kept here for a while, whole: if
   // it was a mistake (an old list sent by another device), they can be put back.
   function keepKids(mine, theirs) {
     const gone = (mine || []).filter((k) => !(theirs || []).some((x) => x.id === k.id));
-    if (!gone.length) return;
+    if (!gone.length) return gone;
     const old = Object.entries(kept.get(KIDS_BEFORE_KEY) || {}).filter(([, k]) => Date.now() - k.at < 90 * 864e5);
     kept.set(KIDS_BEFORE_KEY, { ...Object.fromEntries(old), ...Object.fromEntries(gone.map((k) => [k.id, { kid: k, at: Date.now() }])) });
+    return gone;
   }
   // The whole history as the server has it ({ fam, list, at, rev }), keeping what this device saved that the
   // server hasn't confirmed yet. Then listens for newer events from there, and tells the app.
@@ -613,7 +622,9 @@ export async function createFirebaseStore(config, familyId, { copy, preSync }) {
       if (!force && hoursSince(c.wholeAt) < FULL_HOURS) return;
       const all = await F.getDocsFromServer(eventsCol);
       noteCheck({ wholeAt: Date.now() });
+      findUnstamped(all.docs);
       adoptServer({ list: all.docs.map(eventOf), at: newest(all.docs), rev: knownRev });
+      stampOld();
     } finally {
       rebuilding = false;
     }
@@ -718,13 +729,27 @@ export async function createFirebaseStore(config, familyId, { copy, preSync }) {
       return kidsInHistory([...events.values()]).filter((k) => !listed.has(k.id));
     },
 
+    /** Every entry of one kid, also of one who isn't on the list. */
+    entriesOf: (id) => [...events.values()].filter((e) => e.kidId === id),
+
     /** What is stored online, to find out where stickers went. Only reads (some twenty, more if this device's copy is incomplete). */
     async inspect() {
       const tell = (err) => ({ problem: String(err?.code || err?.message || err).slice(0, 80) });
+      const had = events.size;
       const f = await F.getDocFromServer(familyRef);
       const fam = f.data() || {};
       const count = (await F.getCountFromServer(eventsCol)).data().count;
-      const all = count === events.size ? [...events.values()] : (await F.getDocsFromServer(eventsCol)).docs.map(eventOf);
+      // If this device doesn't have them all, it gets them all now (only this device changes).
+      let absent = null;
+      if (count !== events.size) {
+        const got = await F.getDocsFromServer(eventsCol);
+        const mine = got.docs.filter((d) => !events.has(d.id));
+        absent = { count: mine.length, unstamped: mine.filter((d) => !d.get('syncedAt')).length, first: mine.map((d) => d.get('at') || '').sort()[0] || '', last: mine.map((d) => d.get('at') || '').sort().pop() || '', extra: [...events.keys()].filter((id) => !got.docs.some((d) => d.id === id)).length };
+        noteCheck({ wholeAt: Date.now() });
+        findUnstamped(got.docs);
+        if (sync && knownRev === sync.rev) adoptServer({ list: got.docs.map(eventOf), at: newest(got.docs), rev: knownRev });
+      }
+      const all = [...events.values()];
       // The weekly bundled copy, whatever state it is in.
       const bundle = await (async () => {
         const info = (await F.getDocFromServer(snapInfo)).data();
@@ -751,7 +776,8 @@ export async function createFirebaseStore(config, familyId, { copy, preSync }) {
         lastBackupAt: fam.settings?.lastBackupAt || null,
         kids: (fam.kids || []).map((k) => ({ id: k.id, name: k.name, jobs: k.jobs?.length || 0, prizes: k.prizes?.length || 0 })),
         count,
-        here: { count: events.size, at: sync?.at || 0, rev: sync?.rev ?? null },
+        here: { count: had, at: sync?.at || 0, rev: sync?.rev ?? null },
+        absent,
         history: kidsInHistory(all),
         bundle,
         players,
@@ -912,9 +938,18 @@ export async function createFirebaseStore(config, familyId, { copy, preSync }) {
         // From this device's own saves, or Firestore's offline copy (this device's copy is as new): skip.
         if (snap.metadata.hasPendingWrites || snap.metadata.fromCache || !snap.exists()) return;
         const theirs = metaOf(snap.data());
-        keepKids(meta?.kids, theirs.kids);
+        const gone = keepKids(meta?.kids, theirs.kids);
         famSeen(snap.data());
         famHeard = true;
+        // Removing a kid also deletes their entries, and says so with a new rev. A list without a kid whose entries
+        // are all still there comes from a device with an old list (an older version of the app): put the kid back.
+        const lost = sync && knownRev === sync.rev && !metaBase ? gone.filter((k) => [...events.values()].some((e) => e.kidId === k.id && e.type !== 'pref')) : [];
+        if (lost.length) {
+          theirs.kids = [...(theirs.kids || []), ...lost];
+          const fam = { ...theirs, rev: knownRev, updatedAt: F.serverTimestamp() };
+          if (knownRemoved) fam.removed = knownRemoved;
+          commitOps([(b) => b.set(familyRef, fam)]).catch((err) => console.warn('Could not put a kid back', err));
+        }
         if (metaBase && meta) {
           // Changes made here while out of touch: put them into the server's list, and send that.
           meta = mergeMeta(metaBase, meta, theirs);
@@ -946,13 +981,7 @@ export async function createFirebaseStore(config, familyId, { copy, preSync }) {
       emit(); // the download may have finished between load() and now
 
       // Stamp recent events saved by the older version, so the other devices get them (writes, no reads).
-      if (unstamped.length) {
-        const list = unstamped;
-        unstamped = [];
-        commitOps(list.map((id) => (b) => b.update(F.doc(eventsCol, id), { syncedAt: F.serverTimestamp() }))).catch(
-          (err) => console.warn('Could not stamp recent events', err)
-        );
-      }
+      stampOld();
       // Changes saved here last time that the server never confirmed (the app closed while offline): send again.
       const again = [...unsent].map((id) => events.get(id)).filter(Boolean);
       if (again.length)
