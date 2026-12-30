@@ -32,8 +32,8 @@ function docs(n) {
 }
 /** An iPad: `has` is what it had saved: 'copy' (a good copy of the board when it had two kids), 'bad' (what an
  *  older version saved without internet), 'leftovers' (only the Game Room was used here), or nothing. */
-async function ipad(has, net, user = 'parent') {
-  const c = cloud(docs(4)), it = { net }, ctx = await browser.newContext({ viewport: { width: 1080, height: 810 } });
+async function ipad(has, net, user = 'parent', server = docs(4)) {
+  const c = cloud(server), it = { net }, ctx = await browser.newContext({ viewport: { width: 1080, height: 810 } });
   await c.on(ctx, it);
   const page = await ctx.newPage(), old = docs(2), fam = old['families/family'];
   await page.goto(site.url + 'icon.svg');
@@ -130,6 +130,49 @@ test('bad connections', { concurrency: 4 }, async (t) => {
       await p.shows(ALL);
       await p.page.waitForTimeout(500);
       assert.equal(await p.page.$('.stale'), null);
+      await p.done();
+    }),
+  ]);
+});
+
+// The list of kids online was replaced by an old one with other ids: everybody at 0, and the real kids nowhere.
+const swapped = () => {
+  const d = docs(4);
+  d['families/family'] = { ...d['families/family'], kids: [kid('x1', 'Ana'), kid('x2', 'Leo')] };
+  d['families/family/live/players'] = { list: Object.fromEntries(KIDS.map((k) => [k.id, { id: k.id, name: k.name, avatar: k.avatar }])) };
+  return d;
+};
+test('kids gone from the list', { concurrency: 3 }, async (t) => {
+  await Promise.all([
+    t.test('the board says something may be missing, and shows what is stored, without changing anything', async () => {
+      const p = await ipad(null, 'ok', 'parent', swapped()), was = JSON.stringify(p.c.docs);
+      await p.shows('Ana 0, Leo 0');
+      await p.page.click('.stale [data-action="check-stored"]');
+      await p.page.waitForSelector('.stored');
+      const text = await p.page.textContent('.stored');
+      for (const [i, k] of KIDS.entries()) assert.match(text, new RegExp(`${k.id} NOT ON THE LIST \\(${k.name}\\): ${TOTALS[i]} stickers, 1 entries`));
+      assert.match(text, /Entries online: 4\. On this device: 4/);
+      assert.equal(JSON.stringify(p.c.docs), was);
+      await p.done();
+    }),
+    t.test('an iPad that had the real kids remembers them', async () => {
+      const p = await ipad('copy', 'ok', 'parent', swapped());
+      await p.shows('Ana 0, Leo 0');
+      const before = await p.page.evaluate(() => JSON.parse(localStorage.getItem('stickerBoard.kidsBefore')));
+      assert.deepEqual(Object.values(before).map((k) => [k.kid.id, k.kid.name, k.kid.jobs.length]), [['a', 'Ana', 1], ['l', 'Leo', 1]]);
+      await p.done();
+    }),
+    t.test('removing a kid deletes only that kid’s entries, not those of kids who are not shown', async () => {
+      const p = await ipad(null, 'ok', 'parent', swapped());
+      p.c.docs['families/family/events/x'] = { id: 'x', type: 'earn', kidId: 'x2', amount: 2, label: 'x', emoji: 'x', at: new Date().toISOString(), syncedAt: Date.now() };
+      await p.shows('Ana 0, Leo 2');
+      await p.page.click('[data-action="open-settings"]');
+      await p.pin();
+      await p.page.click('[data-action="del-kid"][data-kid="x2"]');
+      await p.page.click('[data-k="yes"]');
+      for (let i = 0; i < 50 && p.c.docs['families/family'].kids.length > 1; i++) await p.page.waitForTimeout(100);
+      assert.deepEqual(p.c.docs['families/family'].kids.map((k) => k.name), ['Ana']);
+      assert.deepEqual(Object.keys(p.c.docs).filter((d) => d.includes('/events/')).map((d) => d.split('/').pop()).sort(), ['e0', 'e1', 'e2', 'e3']);
       await p.done();
     }),
   ]);
