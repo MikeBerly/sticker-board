@@ -1070,6 +1070,52 @@ function staleHTML() {
 actions['try-again'] = () => location.reload();
 actions['sign-in-again'] = () => showSignIn();
 
+// Stickers that seem to be gone: a way to see what is stored online, for everybody in the history (also kids who
+// aren't on this board). It only looks; nothing is changed.
+const missing = () => !!store.inspect && store.fresh && (store.strays().length > 0 || (data.kids.length > 0 && data.kids.every((k) => balance(data, k.id) <= 0)));
+const missingHTML = () => (missing() ? '<div class="stale"><span>🔎 Are stickers or kids missing?</span><button class="btn small" data-action="check-stored">See what\'s stored</button></div>' : '');
+let stored = null; // what store.inspect() found, 'busy', or { problem }
+actions['check-stored'] = async () => {
+  stored = 'busy';
+  location.hash = '#/stored';
+  render();
+  stored = await store.inspect().catch((err) => ({ problem: err?.code || err?.message || 'unknown' }));
+  render();
+};
+const when = (t) => (t ? new Date(t).toLocaleString(undefined, { year: 'numeric', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : 'never');
+function storedReport(s) {
+  const listed = new Map(s.kids.map((k) => [k.id, k.name]));
+  const who = (id) => listed.get(id) || `NOT ON THE LIST (${s.before[id]?.name || s.names[id]?.name || 'no name found'})`;
+  const row = (k) => `  ${k.id.slice(-5)} ${who(k.id)}: ${k.total} stickers, ${k.entries} entries, ${when(k.first)} to ${when(k.last)}; jobs: ${[...k.jobs].sort((a, b) => b.times - a.times).slice(0, 4).map((j) => `${j.name} x${j.times}`).join(', ') || 'none'}`;
+  return [
+    `Sticker Board check, ${when(Date.now())}`,
+    `List of kids (last saved ${when(s.updatedAt)}, rev ${s.rev}, version ${s.schemaVersion}, last backup ${when(s.lastBackupAt)}):`,
+    ...s.kids.map((k) => `  ${k.id.slice(-5)} ${k.name}: ${k.jobs} jobs, ${k.prizes} prizes`),
+    `Entries online: ${s.count}. On this device: ${s.here.count} (up to ${when(s.here.at)}, rev ${s.here.rev}).`,
+    ...s.history.map(row),
+    s.bundle?.problem ? `Weekly copy: could not be read (${s.bundle.problem})` : s.bundle ? `Weekly copy: made ${when(s.bundle.madeAt)}, ${s.bundle.read} of ${s.bundle.count} entries` : 'Weekly copy: none',
+    ...(s.bundle?.kids || []).map((k) => `  ${k.id.slice(-5)} ${who(k.id)}: ${k.total} stickers, ${k.entries} entries, to ${when(k.last)}`),
+    `Game Room players: ${s.players?.problem || Object.entries(s.names).map(([id, p]) => `${id.slice(-5)} ${p.name}`).join(', ') || 'none'}`,
+    `Kids this device remembers: ${Object.entries(s.before).map(([id, k]) => `${id.slice(-5)} ${k.name}`).join(', ') || 'none'}`,
+  ].join('\n');
+}
+actions['copy-stored'] = async () => {
+  const text = storedReport(stored);
+  try {
+    if (isIOS() && navigator.share) await navigator.share({ text });
+    else await navigator.clipboard.writeText(text), toast('Copied');
+  } catch (err) {
+    if (err?.name !== 'AbortError') toast('Couldn\'t copy. A screenshot works too.');
+  }
+};
+function storedView() {
+  const body = stored === 'busy' ? '<p class="starting">⭐</p>'
+    : !stored ? '<div class="row start"><button class="btn" data-action="check-stored">🔎 Look</button></div>'
+    : stored.problem ? `<p class="backup-status warn">That didn't work (${esc(stored.problem)}). Check the internet and try again.</p><div class="row start"><button class="btn" data-action="check-stored">Try again</button></div>`
+    : `<p class="hint">Nothing is changed by looking.</p><pre class="stored">${esc(storedReport(stored))}</pre><div class="row start"><button class="btn" data-action="copy-stored">📤 Copy or send this</button></div>`;
+  return topbar('<a class="btn ghost back" href="#/">‹ Board</a>', '🔎 What\'s stored') + `<main class="settings"><section class="panel">${body}</section></main>`;
+}
+
 function boardView() {
   const cards = data.kids
     .map((kid) => {
@@ -1088,6 +1134,7 @@ function boardView() {
   return (
     topbar('', '⭐ Sticker Board', '<button class="icon-btn" data-action="open-settings" aria-label="Parent settings">⚙️</button>') +
     staleHTML() +
+    missingHTML() +
     `<main class="board${data.kids.length > 2 ? ' many' : ''}" data-n="${Math.min(data.kids.length, 6)}">${cards || '<p class="empty">Tap ⚙️ to add a kid.</p>'}</main>`
   );
 }
@@ -1539,7 +1586,8 @@ function syncPanelHTML() {
         ? '<p class="backup-status warn">Safari won\'t let the app save its offline copy on this iPad (its storage limit for the app is full), so the board isn\'t kept for offline use here. It still syncs normally while online. If you see this for long, removing the app from the Home Screen and adding it again resets that storage.</p>'
         : ''
     }
-    <button class="btn ghost small" data-action="sign-out">Sign out of this device</button></section>`;
+    <div class="row start">${store.inspect ? '<button class="btn ghost small" data-action="check-stored">🔎 See what\'s stored online</button>' : ''}
+    <button class="btn ghost small" data-action="sign-out">Sign out of this device</button></div></section>`;
 }
 
 /* ---------- sign-in (only when syncing is turned on) ---------- */
@@ -1670,7 +1718,8 @@ function render() {
       return;
     }
     html = settingsView();
-  } else html = boardView();
+  } else if (r.view === 'stored' && store.inspect) html = storedView();
+  else html = boardView();
   app.innerHTML = html;
   fitAll();
   window.__appStarted = true; // tells index.html the app is up, so it won't show its "didn't load" screen

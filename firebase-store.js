@@ -39,7 +39,7 @@
  * starts its copy again from the bundled copy (or, with none, from every event: at most every FULL_HOURS).
  */
 
-import { normalize, mergeMeta } from './model.js';
+import { normalize, mergeMeta, kidsInHistory } from './model.js';
 
 const SDK = 'https://www.gstatic.com/firebasejs/12.19.0';
 const BATCH_LIMIT = 400;
@@ -57,6 +57,7 @@ const AUTH_WAIT_MS = 3000; // no word on who is signed in after this long (a ver
 const STALE_AFTER_MS = 8000; // not in touch with the server for this long: say how old the board is
 const CLEARED_KEY = 'stickerBoard.syncCleared'; // emptied Firestore's queue once (see createFirebaseStore)
 const STALE_KEY = 'stickerBoard.syncStale';
+const KIDS_BEFORE_KEY = 'stickerBoard.kidsBefore'; // { [id]: { kid, at } }: kids this device had on its list, and the server's no longer has
 const RETRY_MS = 15000; // nothing to show yet: try to get the board again this often
 const OVERLAP_MS = 10 * 60e3; // also ask again for events from just before the sync point
 const CHECK_KEY = 'stickerBoard.syncCheck'; // { family, at (last check), fixAt, wholeAt (last download of every event) }
@@ -361,7 +362,7 @@ export async function createFirebaseStore(config, familyId, { copy, preSync }) {
       store.fresh = true;
       sessionSet(STALE_KEY, null);
       if (first) saveCopy(); // with the time
-      if (store.stale) {
+      if (first || store.stale) {
         store.stale = false;
         tellState();
       }
@@ -421,9 +422,18 @@ export async function createFirebaseStore(config, familyId, { copy, preSync }) {
     sync = s ? { at: s.at || 0, rev: s.rev ?? null } : null;
     if (sync) knownRev = sync.rev;
   }
+  // The server's list of kids replaces this device's. Kids who are gone from it are kept here for a while, whole: if
+  // it was a mistake (an old list sent by another device), they can be put back.
+  function keepKids(mine, theirs) {
+    const gone = (mine || []).filter((k) => !(theirs || []).some((x) => x.id === k.id));
+    if (!gone.length) return;
+    const old = Object.entries(kept.get(KIDS_BEFORE_KEY) || {}).filter(([, k]) => Date.now() - k.at < 90 * 864e5);
+    kept.set(KIDS_BEFORE_KEY, { ...Object.fromEntries(old), ...Object.fromEntries(gone.map((k) => [k.id, { kid: k, at: Date.now() }])) });
+  }
   // The whole history as the server has it ({ fam, list, at, rev }), keeping what this device saved that the
   // server hasn't confirmed yet. Then listens for newer events from there, and tells the app.
   function adoptServer(got) {
+    if (got.fam) keepKids(meta?.kids, got.fam.kids);
     const mine = [...unsent].map((id) => events.get(id)).filter(Boolean);
     adopt({ ...(got.fam ? metaOf(got.fam) : meta), events: got.list }, got);
     for (const e of mine) events.set(e.id, e);
@@ -702,6 +712,54 @@ export async function createFirebaseStore(config, familyId, { copy, preSync }) {
       },
     },
 
+    /** Entries of kids who aren't on the list (see kidsInHistory in model.js). The app never shows these. */
+    strays() {
+      const listed = new Set((meta?.kids || []).map((k) => k.id));
+      return kidsInHistory([...events.values()]).filter((k) => !listed.has(k.id));
+    },
+
+    /** What is stored online, to find out where stickers went. Only reads (some twenty, more if this device's copy is incomplete). */
+    async inspect() {
+      const tell = (err) => ({ problem: String(err?.code || err?.message || err).slice(0, 80) });
+      const f = await F.getDocFromServer(familyRef);
+      const fam = f.data() || {};
+      const count = (await F.getCountFromServer(eventsCol)).data().count;
+      const all = count === events.size ? [...events.values()] : (await F.getDocsFromServer(eventsCol)).docs.map(eventOf);
+      // The weekly bundled copy, whatever state it is in.
+      const bundle = await (async () => {
+        const info = (await F.getDocFromServer(snapInfo)).data();
+        if (!info) return null;
+        const parts = await Promise.all(Array.from({ length: info.parts || 0 }, (_, i) => F.getDocFromServer(F.doc(snapCol, `p${i}`))));
+        const list = parts.flatMap((p) => (p.data()?.of === info.id ? JSON.parse(p.data().json) : []));
+        return { madeAt: info.madeAt || 0, count: info.count || 0, read: list.length, kids: kidsInHistory(list) };
+      })().catch(tell);
+      // The Game Room's players were made from this board's kids, with the same ids: who is who.
+      const live = async (...path) => (await F.getDocFromServer(F.doc(...path))).data() || {};
+      const names = {};
+      const players = await (async () => {
+        const club = (await live(familyRef, 'live', 'gameclub').catch(() => ({}))).id;
+        for (const rec of [await live(familyRef, 'live', 'players').catch(() => ({})), club ? await live(db, 'clubs', club, 'live', 'players').catch(() => ({})) : {}])
+          for (const p of Object.values(rec.list || {})) if (p?.id && p.name) names[p.id] = { name: p.name, avatar: p.avatar, color: p.color, sticker: p.sticker, ...(p.fish ? { fish: p.fish } : {}) };
+        return Object.keys(names).length;
+      })().catch(tell);
+      const before = Object.fromEntries(Object.entries(kept.get(KIDS_BEFORE_KEY) || {}).map(([id, k]) => [id, k.kid]));
+      return {
+        exists: f.exists(),
+        updatedAt: fam.updatedAt?.toMillis?.() || 0,
+        rev: fam.rev ?? null,
+        schemaVersion: fam.schemaVersion ?? null,
+        lastBackupAt: fam.settings?.lastBackupAt || null,
+        kids: (fam.kids || []).map((k) => ({ id: k.id, name: k.name, jobs: k.jobs?.length || 0, prizes: k.prizes?.length || 0 })),
+        count,
+        here: { count: events.size, at: sync?.at || 0, rev: sync?.rev ?? null },
+        history: kidsInHistory(all),
+        bundle,
+        players,
+        names,
+        before,
+      };
+    },
+
     /** The copy saved on this device before syncing was turned on (used for the first upload). */
     localCopy: () => preSync.load(),
 
@@ -789,8 +847,11 @@ export async function createFirebaseStore(config, familyId, { copy, preSync }) {
       const ops = [];
       const deleted = [];
       if (replace) {
+        // Entries of a kid who is on neither list are never deleted: the app doesn't show them, so nobody asked for it.
+        const listed = new Set([...(meta?.kids || []), ...(newMeta.kids || [])].map((k) => k.id));
+        const hidden = (e) => ((id) => id && !listed.has(id))(e.kidId || events.get(e.ref)?.kidId);
         for (const id of [...events.keys()]) {
-          if (!ids.has(id)) {
+          if (!ids.has(id) && !hidden(events.get(id))) {
             events.delete(id);
             unsent.delete(id);
             deleted.push(id);
@@ -851,6 +912,7 @@ export async function createFirebaseStore(config, familyId, { copy, preSync }) {
         // From this device's own saves, or Firestore's offline copy (this device's copy is as new): skip.
         if (snap.metadata.hasPendingWrites || snap.metadata.fromCache || !snap.exists()) return;
         const theirs = metaOf(snap.data());
+        keepKids(meta?.kids, theirs.kids);
         famSeen(snap.data());
         famHeard = true;
         if (metaBase && meta) {

@@ -222,6 +222,37 @@ export function mergeMeta(base, mine, theirs) {
 const sorted = (v) =>
   Array.isArray(v) ? v.map(sorted) : v && typeof v === 'object' ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, sorted(v[k])])) : v;
 
+/*
+ * What the history says about every kid in it, also the ones who aren't on the list of kids: each kid's total, how
+ * many entries, from when to when, and their jobs, prizes and jar as the entries name them (newest first).
+ * [{ id, total, entries, first, last, jobs: [{ name, emoji, stickers, times }], prizes: [{ name, emoji, tier }], jarStyle }]
+ */
+export function kidsInHistory(events) {
+  const undone = undoneIds({ events });
+  const byKid = new Map();
+  for (const e of [...events].sort((a, b) => (b.at || '').localeCompare(a.at || ''))) {
+    if (!e.kidId || e.type === 'undo') continue;
+    if (!byKid.has(e.kidId)) byKid.set(e.kidId, { id: e.kidId, total: 0, entries: 0, first: '', last: '', jobs: new Map(), prizes: new Map(), jarStyle: null });
+    const k = byKid.get(e.kidId);
+    if (e.type === 'pref') {
+      if (e.key === 'jarStyle') k.jarStyle ??= e.value;
+      continue;
+    }
+    k.entries++;
+    k.last ||= e.at || '';
+    k.first = e.at || k.first;
+    if (undone.has(e.id)) continue;
+    k.total += e.type === 'redeem' ? -e.amount : e.amount;
+    if (e.type === 'earn' && e.label && e.emoji !== '📋') {
+      const j = k.jobs.get(e.label);
+      if (j) j.times++;
+      else k.jobs.set(e.label, { name: e.label, emoji: e.emoji, stickers: e.amount, times: 1 });
+    }
+    if (e.type === 'redeem' && e.label && !k.prizes.has(e.label)) k.prizes.set(e.label, { name: e.label, emoji: e.emoji, tier: e.tier });
+  }
+  return [...byKid.values()].filter((k) => k.entries).map((k) => ({ ...k, jobs: [...k.jobs.values()], prizes: [...k.prizes.values()] })).sort((a, b) => b.entries - a.entries);
+}
+
 export const sortedTiers = (d) => [...d.settings.tiers].sort((a, b) => a.cost - b.cost);
 
 /*
