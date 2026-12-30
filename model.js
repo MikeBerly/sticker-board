@@ -174,13 +174,28 @@ export function normalize(raw) {
 
 export const undoneIds = (d) => new Set(d.events.filter((e) => e.type === 'undo').map((e) => e.ref));
 
+/*
+ * How many stickers a kid has. "Set to 40" means 40, whatever came before it: devices can miss some of each other's
+ * entries for a while, so the difference it was saved with (`amount`) is only right on the device that made it. Added
+ * up everywhere, two of those took the same stickers away twice.
+ */
+export const setCount = (e) => (e.type === 'adjust' && /^Set to \d+$/.test(e.label || '') ? Number(e.label.slice(7)) : null);
+/** All entries simply added up, as versions before 53 do. A new "Set to" is saved with the difference from this, so it's right on those too. */
+export function addedUp(d, kidId) {
+  const undone = undoneIds(d);
+  return d.events.reduce((n, e) => (e.kidId !== kidId || undone.has(e.id) ? n : e.type === 'earn' || e.type === 'adjust' ? n + e.amount : e.type === 'redeem' ? n - e.amount : n), 0);
+}
+const isBackToZero = (e) => e.type === 'adjust' && String(e.id).startsWith('zero-');
 export function balance(d, kidId) {
   const undone = undoneIds(d);
+  const mine = d.events.filter((e) => e.kidId === kidId && (e.type === 'earn' || e.type === 'adjust' || e.type === 'redeem') && !undone.has(e.id));
+  // In the order they happened. Of two at the same moment, a "back to zero" goes first (see backToZero).
+  mine.sort((a, b) => (a.at || '').localeCompare(b.at || '') || isBackToZero(b) - isBackToZero(a) || (a.id < b.id ? -1 : 1));
   let total = 0;
-  for (const e of d.events) {
-    if (e.kidId !== kidId || undone.has(e.id)) continue;
-    if (e.type === 'earn' || e.type === 'adjust') total += e.amount; // an adjustment can be negative
-    else if (e.type === 'redeem') total -= e.amount;
+  for (const e of mine) {
+    if (setCount(e) != null) total = setCount(e);
+    else if (isBackToZero(e)) total = Math.max(total, 0);
+    else total += e.type === 'redeem' ? -e.amount : e.amount; // an adjustment can be negative
   }
   return total;
 }
@@ -224,15 +239,15 @@ const sorted = (v) =>
 
 /*
  * What the history says about every kid in it, also the ones who aren't on the list of kids: each kid's total, how
- * many entries, from when to when, and their jobs, prizes and jar as the entries name them (newest first).
- * [{ id, total, entries, first, last, jobs: [{ name, emoji, stickers, times }], prizes: [{ name, emoji, tier }], jarStyle }]
+ * many entries, from when to when, and their jobs, prizes, corrections and jar as the entries name them (newest first).
+ * [{ id, total, entries, first, last, jobs: [{ name, emoji, stickers, times }], prizes: [{ name, emoji, tier }], fixes: [{ label, amount, at }], jarStyle }]
  */
 export function kidsInHistory(events) {
   const undone = undoneIds({ events });
   const byKid = new Map();
   for (const e of [...events].sort((a, b) => (b.at || '').localeCompare(a.at || ''))) {
     if (!e.kidId || e.type === 'undo') continue;
-    if (!byKid.has(e.kidId)) byKid.set(e.kidId, { id: e.kidId, total: 0, entries: 0, first: '', last: '', jobs: new Map(), prizes: new Map(), jarStyle: null });
+    if (!byKid.has(e.kidId)) byKid.set(e.kidId, { id: e.kidId, total: balance({ events }, e.kidId), entries: 0, first: '', last: '', fixes: [], jobs: new Map(), prizes: new Map(), jarStyle: null });
     const k = byKid.get(e.kidId);
     if (e.type === 'pref') {
       if (e.key === 'jarStyle') k.jarStyle ??= e.value;
@@ -242,15 +257,27 @@ export function kidsInHistory(events) {
     k.last ||= e.at || '';
     k.first = e.at || k.first;
     if (undone.has(e.id)) continue;
-    k.total += e.type === 'redeem' ? -e.amount : e.amount;
+    if (e.type === 'adjust') k.fixes.push({ label: e.label, amount: e.amount, at: e.at });
     if (e.type === 'earn' && e.label && e.emoji !== '📋') {
       const j = k.jobs.get(e.label);
       if (j) j.times++;
-      else k.jobs.set(e.label, { name: e.label, emoji: e.emoji, stickers: e.amount, times: 1 });
+      else k.jobs.set(e.label, { name: e.label, emoji: e.emoji, stickers: e.amount, times: 1, last: e.at });
     }
     if (e.type === 'redeem' && e.label && !k.prizes.has(e.label)) k.prizes.set(e.label, { name: e.label, emoji: e.emoji, tier: e.tier });
   }
   return [...byKid.values()].filter((k) => k.entries).map((k) => ({ ...k, jobs: [...k.jobs.values()], prizes: [...k.prizes.values()] })).sort((a, b) => b.entries - a.entries);
+}
+
+/** A kid for the list again, from what the history says about them (`k`, see kidsInHistory) and who they are. */
+export function kidFromHistory(k, { name, avatar, sticker, color, fish } = {}) {
+  const prizes = k.prizes.length ? k.prizes : defaultData().kids[0].prizes;
+  return {
+    id: k.id, name, avatar: avatar || '🙂', sticker: sticker || '⭐', color: color || '#f97316',
+    ...(fish ? { fish } : {}), ...(k.jarStyle ? { jarStyle: k.jarStyle } : {}),
+    jobs: k.jobs.map((j) => ({ id: uid(), name: j.name, emoji: j.emoji, stickers: j.stickers })),
+    prizes: prizes.map((p) => ({ id: uid(), name: p.name, emoji: p.emoji, tier: p.tier })),
+    wishes: [],
+  };
 }
 
 export const sortedTiers = (d) => [...d.settings.tiers].sort((a, b) => a.cost - b.cost);
@@ -276,10 +303,10 @@ export function tidyHistory(d, cutoff) {
   }
   keep.push(...oldPrefs.values());
   const before = new Date(new Date(cutoff).getTime() - 1000).toISOString();
-  const tidy = { ...d, events: keep };
   const carries = [];
+  const older = { events: d.events.filter((e) => e.type === 'undo' || !recent(e)) };
   for (const k of d.kids) {
-    const diff = balance(d, k.id) - balance(tidy, k.id);
+    const diff = balance(older, k.id); // what they had then
     if (diff) carries.push({ id: uid(), type: diff > 0 ? 'earn' : 'adjust', kidId: k.id, amount: diff, label: 'Stickers from before', emoji: '📋', at: before });
   }
   const doc = { ...d, events: [...carries, ...keep] };

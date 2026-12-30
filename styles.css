@@ -434,6 +434,12 @@ input[type='color'] { width: 64px; height: 48px; border: 2px solid var(--line); 
   display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 8px 14px; margin: 0 16px 10px; padding: 8px 14px;
   border-radius: 14px; background: #fff3d6; color: #7a4a00; font-size: 16px; text-align: center;
 }
+.put-row { display: flex; align-items: center; gap: 10px; margin: 8px 0; font-size: 20px; }
+.put-row b, .put-row .field:not(.put-count) { flex: 1; min-width: 0; }
+.put-face { font-size: 30px; }
+.put-count { width: 92px; flex: none; text-align: center; }
+.put-note { margin: -4px 0 10px 48px; }
+.check + .row { margin-top: 16px; }
 .stored { white-space: pre-wrap; overflow-wrap: anywhere; font: 14px/1.5 ui-monospace, Menlo, monospace; user-select: text; -webkit-user-select: text; }
 .start-fail { min-height: 100dvh; display: grid; place-items: center; padding: 24px 16px; }
 .start-fail .panel { width: min(440px, 100%); }

@@ -2,7 +2,7 @@
  * app.js — screens and interactions. Never touches storage directly; it goes through store.js.
  */
 import store from './store.js';
-import { defaultData, normalize, backToZero, balance, undoneIds, sortedTiers, uid, tidyHistory } from './model.js';
+import { defaultData, normalize, backToZero, balance, addedUp, undoneIds, sortedTiers, uid, tidyHistory, kidFromHistory } from './model.js';
 import { EMOJI_GROUPS, suggestEmoji } from './emoji.js';
 import { IDEAS } from './ideas.js';
 import { JAR_STYLES, JAR_FLOOR, JAR_SPAN } from './jars.js';
@@ -447,6 +447,8 @@ function stopPlay() {
   toast('🎈 All done playing! Back to the real stickers.');
 }
 
+const setTotal = (kidId, target) => data.events.push({ id: uid(), type: 'adjust', kidId, amount: target - addedUp(data, kidId), label: `Set to ${target}`, emoji: '⚖️', at: nowIso() });
+
 async function award(kid, job) {
   if (!kid || !job) return;
   if (!(await requireParent())) return;
@@ -491,8 +493,10 @@ async function undo(eventId) {
   const ev = data.events.find((e) => e.id === eventId);
   if (!ev || undoneIds(data).has(eventId)) return;
   if (!(await requireParent())) return;
+  const now = Math.max(balance(data, ev.kidId), 0);
+  const then = Math.max(balance({ events: [...data.events, { type: 'undo', ref: eventId }] }, ev.kidId), 0);
   const what = ev.type === 'adjust' ? `the change to ${ev.amount >= 0 ? '+' : '−'}${Math.abs(ev.amount)} (“${ev.label}”)` : ev.type === 'earn' ? `+${ev.amount} for “${ev.label}”` : `the ${ev.label} prize (${ev.amount} stickers back)`;
-  if (!(await confirmDialog('Undo this?', `Undo ${what}?`, 'Undo'))) return;
+  if (!(await confirmDialog('Undo this?', `Undo ${what}? ${kidById(ev.kidId)?.name} ${then === now ? `stays at ${now}, because the count was set after that` : `goes from ${now} to ${then}`}.`, 'Undo'))) return;
   data.events.push({ id: uid(), type: 'undo', ref: eventId, kidId: ev.kidId, at: nowIso() });
   await commit();
   hideToast();
@@ -507,14 +511,10 @@ async function undoSelected() {
   const evs = data.events.filter((e) => selecting.ids.has(e.id) && !undone.has(e.id) && shownInHistory(e));
   if (!kid || !evs.length) return;
   if (!(await requireParent())) return;
-  const lost = evs.filter((e) => e.type !== 'redeem').reduce((n, e) => n + e.amount, 0);
-  const prizes = evs.filter((e) => e.type === 'redeem');
-  const back = prizes.reduce((n, e) => n + e.amount, 0);
-  const parts = [];
-  if (lost) parts.push(`${kid.name} loses ${plural(lost, 'sticker')}`);
-  if (prizes.length) parts.push(`gets ${plural(back, 'sticker')} back for ${plural(prizes.length, 'prize')}`);
+  const now = Math.max(balance(data, kid.id), 0);
+  const then = Math.max(balance({ events: [...data.events, ...evs.map((e) => ({ type: 'undo', ref: e.id }))] }, kid.id), 0);
   const n = plural(evs.length, 'entry').replace('entrys', 'entries');
-  if (!(await confirmDialog(`Undo ${n}?`, `${parts.join(' and ')}. This can't be reversed.`, `Undo ${n}`, true))) return;
+  if (!(await confirmDialog(`Undo ${n}?`, `${kid.name} ${then === now ? `stays at ${now}` : `goes from ${now} to ${then}`}. This can't be reversed.`, `Undo ${n}`, true))) return;
   const at = nowIso();
   for (const e of evs) data.events.push({ id: uid(), type: 'undo', ref: e.id, kidId: e.kidId, at });
   selecting = null;
@@ -809,12 +809,11 @@ const actions = {
     const target = toInt(input.value, 0, 999);
     if (target == null) return toast('Type the number of stickers first.');
     const now = Math.max(balance(data, k.id), 0);
-    const diff = target - balance(data, k.id);
-    if (!diff) return toast(`${k.name} already has ${target}.`);
+    if (target === balance(data, k.id)) return toast(`${k.name} already has ${target}.`);
     if (!(await requireParent())) return;
-    const ok = await confirmDialog(`Set ${k.name} to ${target}?`, `${k.name} has ${now} now. This adds one entry of ${diff > 0 ? '+' : '−'}${Math.abs(diff)} to the history.`, `Set to ${target}`);
+    const ok = await confirmDialog(`Set ${k.name} to ${target}?`, `${k.name} has ${now} now. The history gets a line that says so.`, `Set to ${target}`);
     if (!ok) return;
-    data.events.push({ id: uid(), type: 'adjust', kidId: k.id, amount: diff, label: `Set to ${target}`, emoji: '⚖️', at: nowIso() });
+    setTotal(k.id, target);
     if (isUnlocked()) extendUnlock();
     await commit();
     render();
@@ -1092,7 +1091,9 @@ function storedReport(s) {
     `List of kids (last saved ${when(s.updatedAt)}, rev ${s.rev}, version ${s.schemaVersion}, last backup ${when(s.lastBackupAt)}):`,
     ...s.kids.map((k) => `  ${k.id.slice(-5)} ${k.name}: ${k.jobs} jobs, ${k.prizes} prizes`),
     `Entries online: ${s.count}. On this device: ${s.here.count} (up to ${when(s.here.at)}, rev ${s.here.rev}).`,
+    ...(s.absent ? [`  This device was missing ${s.absent.count} (${s.absent.unstamped} without a time stamp), ${when(s.absent.first)} to ${when(s.absent.last)}; ${s.absent.extra} only here. It has them all now.`] : []),
     ...s.history.map(row),
+    ...s.history.filter((k) => k.fixes.length).map((k) => `  ${k.id.slice(-5)} corrections: ${k.fixes.slice(0, 40).map((f) => `${f.label} (${f.amount}) ${new Date(f.at).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}`).join('; ')}`),
     s.bundle?.problem ? `Weekly copy: could not be read (${s.bundle.problem})` : s.bundle ? `Weekly copy: made ${when(s.bundle.madeAt)}, ${s.bundle.read} of ${s.bundle.count} entries` : 'Weekly copy: none',
     ...(s.bundle?.kids || []).map((k) => `  ${k.id.slice(-5)} ${who(k.id)}: ${k.total} stickers, ${k.entries} entries, to ${when(k.last)}`),
     `Game Room players: ${s.players?.problem || Object.entries(s.names).map(([id, p]) => `${id.slice(-5)} ${p.name}`).join(', ') || 'none'}`,
@@ -1108,12 +1109,63 @@ actions['copy-stored'] = async () => {
     if (err?.name !== 'AbortError') toast('Couldn\'t copy. A screenshot works too.');
   }
 };
+// What can be put right from what is stored: kids to put back on the list, their totals, and jobs that were in use
+// lately but aren't on the list any more (they go too, when an old list replaces the real one).
+const LATELY_MS = 21 * 864e5;
+function repairs(s) {
+  const back = s.history.filter((k) => !data.kids.some((x) => x.id === k.id));
+  const jobs = data.kids.flatMap((kid) => (s.history.find((k) => k.id === kid.id)?.jobs || []).filter((j) => Date.now() - Date.parse(j.last) < LATELY_MS && !kid.jobs.some((x) => sameName(x.name, j.name))).map((job) => ({ kid, job })));
+  const wrong = data.kids.filter((k) => Math.max(addedUp(data, k.id), 0) !== Math.max(balance(data, k.id), 0) || balance(data, k.id) < 0);
+  return { back, jobs, any: back.length + jobs.length + wrong.length > 0 };
+}
+function repairHTML(s) {
+  const r = repairs(s);
+  if (!r.any) return '';
+  const row = (id, avatar, name, total) => `<label class="put-row"><span class="put-face">${esc(avatar)}</span>${name}<input class="field put-count" id="put-n-${esc(id)}" type="number" inputmode="numeric" min="0" max="999" value="${Math.min(Math.max(total, 0), 999)}" aria-label="Stickers"><span>⭐</span></label>`;
+  return `<section class="panel"><h2>🧩 Put it right</h2>
+    <p class="hint">These are the stickers the history adds up to. Change any number that isn't right, then tap the button. Nothing is deleted.</p>
+    ${data.kids.map((k) => row(k.id, k.avatar, `<b>${esc(k.name)}</b>`, balance(data, k.id))).join('')}
+    ${r.back.map((k) => {
+      const who = s.before[k.id] || s.names[k.id] || {};
+      return row(k.id, who.avatar || '🙂', `<input class="field" id="put-name-${esc(k.id)}" maxlength="20" placeholder="Name" value="${esc(who.name || '')}" aria-label="Name">`, k.total) + `<p class="hint put-note">Not on the board now. Jobs: ${esc(k.jobs.slice(0, 3).map((j) => j.name).join(', ')) || 'none'}</p>`;
+    }).join('')}
+    ${r.jobs.length ? `<label class="check"><input type="checkbox" id="put-jobs" checked> Also put back these jobs: ${esc(r.jobs.map(({ kid, job }) => `${job.emoji} ${job.name} (${kid.name})`).join(', '))}</label>` : ''}
+    <div class="row start"><button class="btn go" data-action="put-right">Put it right</button></div></section>`;
+}
+actions['put-right'] = async () => {
+  const s = stored, r = repairs(s), val = (id) => document.getElementById(id)?.value ?? '';
+  const names = new Map(r.back.map((k) => [k.id, val(`put-name-${k.id}`).trim()]));
+  if ([...names.values()].some((n) => !n)) return toast('Type the name first.');
+  const counts = new Map([...data.kids, ...r.back].map((k) => [k.id, toInt(val(`put-n-${k.id}`), 0, 999)]));
+  if ([...counts.values()].some((n) => n == null)) return toast('Type the number of stickers first.');
+  const jobs = document.getElementById('put-jobs')?.checked ? r.jobs.map(({ kid, job }) => [kid.id, job]) : [];
+  if (outOfTouch() || !(await requireParent())) return;
+  for (const k of r.back) {
+    if (kidById(k.id)) continue; // another device was first
+    const colour = ['#f97316', '#10b981', '#ec4899', '#eab308', '#3b82f6'].find((c) => !data.kids.some((x) => x.color === c));
+    data.kids.push(normalize({ kids: [{ ...(s.before[k.id] || kidFromHistory(k, { color: colour, ...s.names[k.id] })), name: names.get(k.id) }] }).kids[0]);
+    const had = new Set(data.events.map((e) => e.id));
+    data.events.push(...store.entriesOf(k.id).filter((e) => !had.has(e.id)));
+  }
+  for (const [id, j] of jobs) {
+    const k = kidById(id);
+    if (k && !k.jobs.some((x) => sameName(x.name, j.name))) k.jobs.push({ id: uid(), name: j.name, emoji: j.emoji, stickers: j.stickers });
+  }
+  for (const [id, n] of counts) if (kidById(id) && (balance(data, id) !== n || addedUp(data, id) !== n)) setTotal(id, n);
+  await commit();
+  stored = null;
+  location.hash = '#/';
+  render();
+  toast('✅ Done. The other devices get it too.');
+};
+
 function storedView() {
   const body = stored === 'busy' ? '<p class="starting">⭐</p>'
     : !stored ? '<div class="row start"><button class="btn" data-action="check-stored">🔎 Look</button></div>'
     : stored.problem ? `<p class="backup-status warn">That didn't work (${esc(stored.problem)}). Check the internet and try again.</p><div class="row start"><button class="btn" data-action="check-stored">Try again</button></div>`
     : `<p class="hint">Nothing is changed by looking.</p><pre class="stored">${esc(storedReport(stored))}</pre><div class="row start"><button class="btn" data-action="copy-stored">📤 Copy or send this</button></div>`;
-  return topbar('<a class="btn ghost back" href="#/">‹ Board</a>', '🔎 What\'s stored') + `<main class="settings"><section class="panel">${body}</section></main>`;
+  const fix = stored && stored !== 'busy' && !stored.problem ? repairHTML(stored) : '';
+  return topbar('<a class="btn ghost back" href="#/">‹ Board</a>', '🔎 What\'s stored') + `<main class="settings">${fix}<section class="panel">${body}</section></main>`;
 }
 
 function boardView() {
@@ -1362,7 +1414,7 @@ function historyView(kid) {
       <div class="summary">
         <div class="stat"><b>${earned}</b>stickers earned</div>
         <div class="stat"><b>${prizes}</b>${prizes === 1 ? 'prize' : 'prizes'} redeemed</div>
-        <div class="stat"><b>${Math.max(earned - spent, 0)}</b>stickers now</div>
+        <div class="stat"><b>${Math.max(balance(data, kid.id), 0)}</b>stickers now</div>
       </div>
       ${
         !evs.length
