@@ -42,6 +42,7 @@ async function ipad(has, net, user = 'parent') {
     if (has) localStorage.setItem('fake.cache', JSON.stringify({ 'families/family': fam }));
     const board = { schemaVersion: fam.schemaVersion, settings: fam.settings, kids: fam.kids }, unsent = { id: 'mine', type: 'earn', kidId: 'a', amount: 1, label: 'x', emoji: 'x', at: new Date().toISOString() };
     const rec = has === 'copy' ? { v: 2, family: 'family', doc: { ...board, events }, synced: true, at: T0, rev: null, unsent: [], seenAt: T0 } : has === 'bad' ? { family: 'family', doc: { ...board, events: [unsent] }, synced: true, at: 0, rev: null, unsent: ['mine'], savedAt: T0 } : null;
+    if (has === 'bad') localStorage.setItem('fake.queue', JSON.stringify([['families/family', fam]])); // a setting changed on that board, still to be sent
     if (has === 'bad') localStorage.setItem('stickerBoard.syncCheck', JSON.stringify({ family: 'family', fullAt: Date.now() })); // that version thought it had just downloaded everything
     if (rec) await new Promise((res, rej) => { const o = indexedDB.open('stickerBoard', 1); o.onupgradeneeded = () => o.result.createObjectStore('copies'); o.onerror = rej; o.onsuccess = () => { const t = o.result.transaction('copies', 'readwrite'); t.objectStore('copies').put(rec, 'synced'); t.oncomplete = () => (o.result.close(), res()); }; });
   }, [has, user, fam, Object.values(old).filter((d) => d.type), T0]);
@@ -65,6 +66,9 @@ test('bad connections', { concurrency: 4 }, async (t) => {
       p.it.net = 'ok';
       // a sticker given on the wrong board counts all the same
       await p.shows(has === 'bad' ? ALL.replace('31', '32') : ALL);
+      await p.page.waitForTimeout(600);
+      assert.equal(p.c.docs['families/family'].kids.length, 4, 'nobody was taken off the list');
+      if (has === 'bad') assert.ok(p.c.docs['families/family/events/mine']);
       await p.done();
     })),
     t.test('the library cannot load: no starter kids', async () => {
