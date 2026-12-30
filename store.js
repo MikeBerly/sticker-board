@@ -8,7 +8,11 @@
  *                                              (opts.replace: also delete events no longer in doc)
  *   onChange(cb)      -> unsubscribe()         call cb(doc) when the data changes somewhere else
  *
- * Synced stores also have `auth` (sign in/out) — see firebase-store.js.
+ * Synced stores also have `auth` (sign in/out) — see firebase-store.js — and say how new the board is:
+ *   stale    -> true when the server hasn't confirmed the board for a while (a 'sync-state' event says it changed)
+ *   seenAt   -> when it last did (ms), or 0
+ *   refused  -> true when the server doesn't let this device's sign-in read the board
+ *   loadFailed -> load() had nothing to show; a 'sync-ready' event says it has now
  *
  * Every store also has `live`, small shared records for playing together (never part of the board):
  *   live.watch(name, cb, onError) -> unsubscribe()   cb(record) now and whenever it changes
@@ -105,9 +109,15 @@ export function createLocalStore(key = KEY) {
  * only about 5 MB there (2.5 million characters) and the history grew past that, so the copy stopped
  * updating and the full localStorage could make other small saves fail.
  *
- * The record: { family, doc, synced, at, rev, unsent, savedAt } (see firebase-store.js). A copy moved over
- * from localStorage is kept as { json } until the first save replaces it.
+ * The record: { v, family, doc, synced, at, rev, unsent, savedAt, seenAt } (see firebase-store.js). A copy moved
+ * over from localStorage is kept as { json } until the first save replaces it.
+ *
+ * Copies without `v` are from before COPY_VERSION 2. Those versions could take what was left in Firestore's
+ * offline cache for the whole board (opened without internet: an old list of kids, with no stickers at all)
+ * and save that. Such a copy is never shown: only what this device hadn't sent yet is kept from it.
  */
+const COPY_VERSION = 2;
+const soundCopy = (rec) => rec.v >= COPY_VERSION || (rec.doc?.events?.length > 0 && (!rec.synced || rec.at > 0));
 function createSyncCopy() {
   const DB = 'stickerBoard', STORE = 'copies', ID = 'synced';
   let opening = null;
@@ -144,12 +154,15 @@ function createSyncCopy() {
     /** The saved record, or null. */
     async read() {
       const rec = await run('readonly', (s) => s.get(ID));
-      if (rec?.json) return { doc: JSON.parse(rec.json) }; // moved from localStorage: no sync details
-      return rec || null;
+      if (!rec) return null;
+      const copy = rec.json ? { doc: JSON.parse(rec.json) } : rec; // moved from localStorage: no sync details
+      if (soundCopy(copy)) return copy;
+      const unsent = new Set(copy.unsent || []);
+      return { family: copy.family, pending: (copy.doc?.events || []).filter((e) => unsent.has(e.id)) };
     },
     /** Saves the record. Saves made while one is being written are combined (only the newest is kept). */
     write(rec) {
-      next = rec;
+      next = { ...rec, v: COPY_VERSION };
       writing ||= flush().finally(() => (writing = null));
       return writing;
     },
@@ -197,16 +210,24 @@ async function pickStore() {
     // The sync library couldn't load (e.g. first launch with no internet).
     // Show the last synced copy, but don't let changes pile up that would never sync.
     console.error('Sync could not start', err);
-    return {
+    const offline = {
       name: 'offline',
       syncUnavailable: true,
+      stale: true,
+      seenAt: 0,
       live: local.live,
-      load: async () => (await copy.read().catch(() => null))?.doc || null,
+      async load() {
+        const saved = await copy.read().catch(() => null);
+        offline.loadFailed = !saved?.doc; // nothing to show: app.js asks to connect
+        offline.seenAt = saved?.seenAt || saved?.savedAt || 0;
+        return saved?.doc || null;
+      },
       async save() {
         throw new Error('Sync is unavailable right now. Connect to the internet and reopen the app.');
       },
       onChange: () => () => {},
     };
+    return offline;
   }
 }
 

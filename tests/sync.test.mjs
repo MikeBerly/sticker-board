@@ -1,0 +1,142 @@
+// What an iPad shows when its connection is bad, its copy is old, or it is signed in as someone else. It may show
+// an older board, and says so; it may never show a board that isn't one (old kids with no stickers, the starter
+// kids), and never take kids or stickers away from the others.
+import { test, before, after } from 'node:test';
+import assert from 'node:assert';
+import { createHash } from 'node:crypto';
+import { createRequire } from 'node:module';
+import { execSync } from 'node:child_process';
+import { serve } from './server.mjs';
+import { cloud } from './fake-cloud.mjs';
+import { mergeMeta } from '../model.js';
+
+let chromium;
+try {
+  ({ chromium } = createRequire(import.meta.url)('playwright'));
+} catch {
+  ({ chromium } = createRequire(execSync('npm root -g').toString().trim() + '/x.js')('playwright'));
+}
+let site, browser;
+before(async () => ((site = await serve()), (browser = await chromium.launch())));
+after(async () => (await browser?.close(), site?.close()));
+
+const pinHash = 'sha256:' + createHash('sha256').update('sticker-board:1234').digest('hex');
+const kid = (id, name) => ({ id, name, avatar: '🦄', color: '#ff5fa2', sticker: '⭐', jobs: [{ id: `j-${id}`, name: 'Brush teeth', emoji: '🪥', stickers: 1 }], prizes: [], wishes: [] });
+const KIDS = [kid('a', 'Ana'), kid('l', 'Leo'), kid('m', 'Mia'), kid('z', 'Zoe')], TOTALS = [31, 24, 9, 5];
+const ALL = 'Ana 31, Leo 24, Mia 9, Zoe 5', TWO = 'Ana 31, Leo 24';
+const T0 = Date.now() - 864e5;
+function docs(n) {
+  const d = { 'families/family': { schemaVersion: 2, settings: { tiers: [], pinHash, sound: false }, kids: KIDS.slice(0, n), rev: null } };
+  KIDS.slice(0, n).forEach((k, i) => (d[`families/family/events/e${i}`] = { id: `e${i}`, type: 'earn', kidId: k.id, amount: TOTALS[i], label: 'x', emoji: 'x', at: new Date(T0).toISOString(), syncedAt: T0 }));
+  return d;
+}
+/** An iPad: `has` is what it had saved: 'copy' (a good copy of the board when it had two kids), 'bad' (what an
+ *  older version saved without internet), 'leftovers' (only the Game Room was used here), or nothing. */
+async function ipad(has, net, user = 'parent') {
+  const c = cloud(docs(4)), it = { net }, ctx = await browser.newContext({ viewport: { width: 1080, height: 810 } });
+  await c.on(ctx, it);
+  const page = await ctx.newPage(), old = docs(2), fam = old['families/family'];
+  await page.goto(site.url + 'icon.svg');
+  await page.evaluate(async ([has, user, fam, events, T0]) => {
+    localStorage.setItem('fake.user', JSON.stringify(user));
+    if (has) localStorage.setItem('fake.cache', JSON.stringify({ 'families/family': fam }));
+    const board = { schemaVersion: fam.schemaVersion, settings: fam.settings, kids: fam.kids }, unsent = { id: 'mine', type: 'earn', kidId: 'a', amount: 1, label: 'x', emoji: 'x', at: new Date().toISOString() };
+    const rec = has === 'copy' ? { v: 2, family: 'family', doc: { ...board, events }, synced: true, at: T0, rev: null, unsent: [], seenAt: T0 } : has === 'bad' ? { family: 'family', doc: { ...board, events: [unsent] }, synced: true, at: 0, rev: null, unsent: ['mine'], savedAt: T0 } : null;
+    if (has === 'bad') localStorage.setItem('stickerBoard.syncCheck', JSON.stringify({ family: 'family', fullAt: Date.now() })); // that version thought it had just downloaded everything
+    if (rec) await new Promise((res, rej) => { const o = indexedDB.open('stickerBoard', 1); o.onupgradeneeded = () => o.result.createObjectStore('copies'); o.onerror = rej; o.onsuccess = () => { const t = o.result.transaction('copies', 'readwrite'); t.objectStore('copies').put(rec, 'synced'); t.oncomplete = () => (o.result.close(), res()); }; });
+  }, [has, user, fam, Object.values(old).filter((d) => d.type), T0]);
+  await page.goto(site.url);
+  const kids = () => page.evaluate(() => [...document.querySelectorAll('.kid-card')].map((k) => `${k.querySelector('.kid-name').textContent} ${k.querySelector('.total').textContent.trim()}`).join(', '));
+  const until = (fn, arg) => page.waitForFunction(fn, arg, { timeout: 20000 });
+  const shows = (text) => until((t) => [...document.querySelectorAll('.kid-card')].map((k) => `${k.querySelector('.kid-name').textContent} ${k.querySelector('.total').textContent.trim()}`).join(', ') === t, text);
+  const screen = (text) => until((t) => document.querySelector('#app').textContent.includes(t), text);
+  const pin = async () => { await page.waitForSelector('.pin'); for (const k of '1234') await page.click(`.pin [data-k="${k}"]`); };
+  return { c, it, page, kids, shows, screen, until, pin, done: () => ctx.close() };
+}
+
+test('bad connections', { concurrency: 4 }, async (t) => {
+  await Promise.all([
+    ...['leftovers', 'bad', null].map((has) => t.test(`no connection, ${has || 'nothing'} saved: it asks for the internet, and comes up by itself`, async () => {
+      const p = await ipad(has, 'off');
+      await p.screen('needs the internet');
+      await p.page.reload();
+      await p.screen('needs the internet');
+      assert.equal(await p.kids(), '');
+      p.it.net = 'ok';
+      // a sticker given on the wrong board counts all the same
+      await p.shows(has === 'bad' ? ALL.replace('31', '32') : ALL);
+      await p.done();
+    })),
+    t.test('the library cannot load: no starter kids', async () => {
+      const p = await ipad(null, 'nosdk');
+      await p.screen('needs the internet');
+      assert.equal(await p.kids(), '');
+      await p.done();
+    }),
+    t.test('an older board says how old it is, and a sticker given on it takes no kids away', async () => {
+      const p = await ipad('copy', 'off');
+      await p.shows(TWO);
+      await p.page.waitForSelector('.stale');
+      assert.match(await p.page.textContent('.stale'), /Not connected\. These are the stickers from \w+day, /);
+      await p.page.click('.kid-card');
+      await p.page.click('.job');
+      await p.pin();
+      await p.until(() => document.querySelector('.big-total b')?.textContent === '32');
+      await p.page.goto(site.url + '#/');
+      p.it.net = 'ok';
+      await p.shows(ALL.replace('31', '32'));
+      await p.until(() => !document.querySelector('.stale'));
+      assert.deepEqual(p.c.docs['families/family'].kids.map((k) => k.name), ['Ana', 'Leo', 'Mia', 'Zoe']);
+      await p.done();
+    }),
+    t.test('a kid added while out of touch joins the others', async () => {
+      const p = await ipad('copy', 'off');
+      await p.shows(TWO);
+      await p.page.click('[data-action="open-settings"]');
+      await p.pin();
+      await p.page.click('[data-action="add-kid"]');
+      await p.page.waitForTimeout(900);
+      await p.page.goto(site.url); // closed and opened again, still without a connection
+      await p.page.reload();
+      await p.shows(`${TWO}, New kid 0`);
+      p.it.net = 'ok';
+      await p.shows(`${ALL}, New kid 0`);
+      await p.until(() => true);
+      for (let i = 0; i < 40 && p.c.docs['families/family'].kids.length < 5; i++) await p.page.waitForTimeout(100);
+      assert.deepEqual(p.c.docs['families/family'].kids.map((k) => k.name), ['Ana', 'Leo', 'Mia', 'Zoe', 'New kid']);
+      await p.done();
+    }),
+    t.test('signed in as a guest (by the Game Room): a grown-up signs in, and the board is there', async () => {
+      const p = await ipad('copy', 'ok', 'guest');
+      await p.page.waitForSelector('#signin-form');
+      await p.page.fill('[name=email]', 'parent@example.com');
+      await p.page.fill('[name=password]', 'x');
+      await p.page.click('#signin-form .btn');
+      await p.shows(ALL);
+      await p.done();
+    }),
+    t.test('signed in as someone who may not read the board: it says so', async () => {
+      const p = await ipad('copy', 'ok', 'stranger');
+      await p.page.waitForSelector('.stale [data-action="sign-in-again"]');
+      assert.equal(await p.kids(), TWO);
+      await p.done();
+    }),
+    t.test('everything in order: the board, and no notice', async () => {
+      const p = await ipad('copy', 'ok');
+      await p.shows(ALL);
+      await p.page.waitForTimeout(500);
+      assert.equal(await p.page.$('.stale'), null);
+      await p.done();
+    }),
+  ]);
+});
+
+test('changes made out of touch go into the list as it is now', () => {
+  const base = { schemaVersion: 2, settings: { sound: true, brushSeconds: 60 }, kids: [kid('a', 'Ana'), kid('l', 'Leo'), kid('m', 'Mia')] };
+  const mine = { ...base, settings: { sound: true, brushSeconds: 90 }, kids: [{ ...base.kids[0], avatar: '🐸' }, base.kids[1], kid('n', 'Nia')] }; // changed Ana, removed Mia, added Nia
+  const theirs = { ...base, settings: { sound: false, brushSeconds: 60 }, kids: [{ ...base.kids[0], name: 'Anna' }, base.kids[2], kid('z', 'Zoe')] }; // renamed Ana, removed Leo, added Zoe
+  const m = mergeMeta(base, mine, theirs);
+  assert.deepEqual(m.settings, { sound: false, brushSeconds: 90 });
+  assert.deepEqual(m.kids.map((k) => `${k.avatar} ${k.name}`), ['🐸 Anna', '🦄 Zoe', '🦄 Nia']);
+  assert.deepEqual(mergeMeta(base, base, theirs), theirs);
+});

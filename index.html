@@ -36,7 +36,7 @@
         document.getElementById('start-reload').onclick = function () {
           var fresh = navigator.onLine ? fetch('./', { cache: 'no-store' }).then(function (r) { if (!r.ok) throw r; }) : Promise.reject();
           fresh
-            .then(function () { return window.caches ? caches.keys().then(function (ks) { return Promise.all(ks.map(function (k) { return caches.delete(k); })); }) : null; })
+            .then(function () { return window.caches ? caches.keys().then(function (ks) { return Promise.all(ks.filter(function (k) { return k.indexOf('sticker-board-') === 0; }).map(function (k) { return caches.delete(k); })); }) : null; })
             .catch(function () {})
             .then(function () { location.reload(); });
         };

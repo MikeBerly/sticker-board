@@ -573,8 +573,14 @@ function tidyCutoff() {
   d.setDate(d.getDate() - TIDY_DAYS);
   return d.toISOString();
 }
+// Changes that take things away for every device: only while in touch with the server, never from an old board.
+function outOfTouch() {
+  if (!store.syncUnavailable && (!store.auth || store.fresh)) return false;
+  toast('📶 That needs the internet. Connect first, then try again.');
+  return true;
+}
 async function tidyUp() {
-  if (!(await requireParent())) return;
+  if (outOfTouch() || !(await requireParent())) return;
   const preview = tidyHistory(data, tidyCutoff());
   if (!preview) return toast("⚠️ Couldn't tidy: the totals wouldn't match. Nothing was changed.");
   if (preview.removed < 50) return toast('✨ The history is already tidy');
@@ -597,7 +603,7 @@ async function tidyUp() {
 }
 
 async function importFile(file) {
-  if (!file) return;
+  if (!file || outOfTouch()) return;
   let incoming;
   try {
     incoming = normalize(JSON.parse(await file.text()));
@@ -767,7 +773,7 @@ const actions = {
   },
   'del-kid': async ({ kid }) => {
     const k = kidById(kid);
-    if (!k) return;
+    if (!k || outOfTouch()) return;
     const ok = await confirmDialog(
       `Remove ${k.name}?`,
       `This removes ${k.name}, their jobs, prizes, stickers and history. It can't be undone, so export a backup first if you're unsure.`,
@@ -1049,6 +1055,21 @@ function jarHTML(kid, bal, styleId = jarStyleOf(kid)) {
   </svg>`;
 }
 
+// A line on the board when it may not be up to date (no internet, or signed in as someone else): without it,
+// an old board looks just like the real one.
+function staleHTML() {
+  if (!store.stale) return '';
+  const at = store.seenAt ? new Date(store.seenAt) : null;
+  const today = at && at.toDateString() === new Date().toDateString();
+  const day = at && (today ? 'today' : at.toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' }));
+  const as = at ? ` These are the stickers from <b>${esc(day)}, ${esc(at.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' }))}</b>.` : ' The stickers may not be up to date.';
+  return store.refused
+    ? `<div class="stale"><span>🔑 This iPad isn't signed in to the family's board.${as}</span><button class="btn small" data-action="sign-in-again">Sign in</button></div>`
+    : `<div class="stale"><span>📶 Not connected.${as}</span><button class="btn ghost small" data-action="try-again">Try again</button></div>`;
+}
+actions['try-again'] = () => location.reload();
+actions['sign-in-again'] = () => showSignIn();
+
 function boardView() {
   const cards = data.kids
     .map((kid) => {
@@ -1066,6 +1087,7 @@ function boardView() {
     .join('');
   return (
     topbar('', '⭐ Sticker Board', '<button class="icon-btn" data-action="open-settings" aria-label="Parent settings">⚙️</button>') +
+    staleHTML() +
     `<main class="board${data.kids.length > 2 ? ' many' : ''}" data-n="${Math.min(data.kids.length, 6)}">${cards || '<p class="empty">Tap ⚙️ to add a kid.</p>'}</main>`
   );
 }
@@ -1553,7 +1575,8 @@ function showSignIn(message = '', email = '') {
     btn.textContent = 'Signing in…';
     try {
       await store.auth.signIn(form.email.value, form.password.value);
-      await startBoard();
+      if (data || store.refused) location.reload(); // start again as the family
+      else await startBoard();
     } catch (err) {
       console.error(err);
       showSignIn(authMessage(err), form.email.value);
@@ -1677,12 +1700,22 @@ async function startBoard() {
   } catch (err) {
     console.error('Could not read saved data', err);
   }
-  if (!saved && store.loadFailed) {
-    // Couldn't reach the synced board and this device has no copy yet. Never start a blank board here:
-    // saving it would replace the real one once the internet is back.
+  // Only a server that says there is no board yet (or a device that never syncs) may start with a new one:
+  // anywhere else it would look like the real board, and saving it could replace that.
+  const mayStartNew = store.remoteEmpty || !(store.auth || store.syncUnavailable);
+  if (saved && !mayStartNew) {
+    try {
+      normalize(saved);
+    } catch (err) {
+      console.error('Saved data was unreadable', err);
+      saved = null;
+    }
+  }
+  if (!saved && !mayStartNew) {
+    if (store.refused) return showSignIn("This iPad isn't signed in to the family's board. A grown-up can sign in here.");
     app.innerHTML = `<main class="start-fail"><div class="panel center">
       <p class="start-emoji">📶</p><h2>The sticker board needs the internet</h2>
-      <p class="hint">This iPad hasn't loaded the board yet. Connect to Wi-Fi, then tap Try again.</p>
+      <p class="hint">This iPad hasn't loaded the board yet. Connect to Wi-Fi, and it comes up by itself.</p>
       <button class="btn" onclick="location.reload()">Try again</button></div></main>`;
     window.__appStarted = true;
     return;
@@ -1740,6 +1773,11 @@ async function init() {
       <p class="start-emoji">☁️</p><h2>Getting the board…</h2>
       <p class="hint">The first time on this iPad can take a minute.</p></div></main>`;
   });
+  // The board arrived after all, while "needs the internet" was showing.
+  window.addEventListener('sync-ready', () => !data && startBoard());
+  window.addEventListener('online', () => !data && store.syncUnavailable && location.reload());
+  window.addEventListener('sync-state', () => data && renderWhenIdle());
+  window.addEventListener('sync-signed-out', () => showSignIn());
   window.addEventListener('sync-error', (e) => {
     const code = e.detail?.code ? ` (${e.detail.code})` : '';
     toast(`⚠️ That change didn't reach the cloud${code}. It may not stay.`);
