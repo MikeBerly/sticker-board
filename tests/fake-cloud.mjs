@@ -23,7 +23,7 @@ export function cloud(docs = {}) {
   };
   return c;
 }
-const NAMES = 'initializeApp getAuth onAuthStateChanged signInWithEmailAndPassword signOut sendPasswordResetEmail initializeFirestore memoryLocalCache persistentLocalCache persistentMultipleTabManager doc collection query where Timestamp serverTimestamp getDoc getDocs getDocFromServer getDocsFromServer getDocFromCache getDocsFromCache getCountFromServer onSnapshot writeBatch setDoc'.split(' ');
+const NAMES = 'initializeApp getAuth onAuthStateChanged signInWithEmailAndPassword signOut sendPasswordResetEmail initializeFirestore memoryLocalCache persistentLocalCache persistentMultipleTabManager doc collection query where Timestamp serverTimestamp getDoc getDocs getDocFromServer getDocsFromServer getDocFromCache getDocsFromCache getCountFromServer onSnapshot writeBatch setDoc clearIndexedDbPersistence'.split(' ');
 
 function lib() {
   if (window.fakeFirebase) return;
@@ -109,6 +109,7 @@ function lib() {
       return () => (stopped = true);
     },
     writeBatch() { const ops = []; return { set: (ref, v) => ops.push([ref.path, v]), update: (ref, v) => ops.push([ref.path, { ...cache()[ref.path], ...v }]), delete: (ref) => ops.push([ref.path, null]), commit: () => write(ops) }; },
+    clearIndexedDbPersistence: async () => (set('fake.queue', []), set('fake.cache', {})),
     setDoc: async (ref, v) => write([[ref.path, v]]),
   };
   window.fakeFirebase = F;

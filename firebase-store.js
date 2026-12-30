@@ -55,6 +55,7 @@ const FIX_HOURS = 12; // start the copy again (if it's wrong) at most this often
 const FULL_HOURS = 6; // download every event at most this often (only when there's no bundled copy)
 const AUTH_WAIT_MS = 3000; // no word on who is signed in after this long (a very bad connection): open the board anyway
 const STALE_AFTER_MS = 8000; // not in touch with the server for this long: say how old the board is
+const CLEARED_KEY = 'stickerBoard.syncCleared'; // emptied Firestore's queue once (see createFirebaseStore)
 const STALE_KEY = 'stickerBoard.syncStale';
 const RETRY_MS = 15000; // nothing to show yet: try to get the board again this often
 const OVERLAP_MS = 10 * 60e3; // also ask again for events from just before the sync point
@@ -199,6 +200,21 @@ function fixOnce() {
   } catch {}
 }
 
+const kept = {
+  get(key) {
+    try {
+      return JSON.parse(localStorage.getItem(key));
+    } catch {
+      return null;
+    }
+  },
+  set(key, v) {
+    try {
+      localStorage.setItem(key, JSON.stringify(v));
+    } catch {}
+  },
+};
+
 export async function createFirebaseStore(config, familyId, { copy, preSync }) {
   fixOnce();
   const inMemory = memoryFlagged() || (await lowOnSpace());
@@ -270,6 +286,14 @@ export async function createFirebaseStore(config, familyId, { copy, preSync }) {
     ...(longPoll ? { experimentalForceLongPolling: true } : {}),
   });
   if (longPoll) console.info('Firestore is using long polling on this device');
+  // This device had kept a board that wasn't the real one (see soundCopy in store.js). Changes made on it may
+  // still be waiting in Firestore's own queue, with that old list of kids, which would replace everybody's. So
+  // empty that queue, once, before anything is sent. The stickers given on it are sent again from our copy.
+  if (!kept.get(CLEARED_KEY) && (await copy.read().catch(() => null))?.pending) {
+    await F.clearIndexedDbPersistence(db)
+      .then(() => kept.set(CLEARED_KEY, Date.now()))
+      .catch((err) => console.warn('Could not empty the old queue', err)); // open in another tab: next time
+  }
   const familyRef = F.doc(db, 'families', familyId);
   const eventsCol = F.collection(familyRef, 'events');
   const snapCol = F.collection(familyRef, 'snapshot');
@@ -316,20 +340,6 @@ export async function createFirebaseStore(config, familyId, { copy, preSync }) {
     } catch {
       return m;
     }
-  };
-  const kept = {
-    get(key) {
-      try {
-        return JSON.parse(localStorage.getItem(key));
-      } catch {
-        return null;
-      }
-    },
-    set(key, v) {
-      try {
-        localStorage.setItem(key, JSON.stringify(v));
-      } catch {}
-    },
   };
   const checks = () => {
     const c = kept.get(CHECK_KEY);
