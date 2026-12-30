@@ -198,6 +198,30 @@ export function backToZero(d, kidId, at = new Date().toISOString()) {
   return { id: `zero-${last.id}`, type: 'adjust', kidId, amount: -total, label: 'Back to zero', emoji: '⚖️', at };
 }
 
+/*
+ * Kids and settings changed on a device that was out of touch (`mine`, which was `base` before), put into what
+ * the server has now (`theirs`): only what really changed here goes in. So a device with an old list of kids
+ * can't take away a kid that was added elsewhere.
+ */
+export function mergeMeta(base, mine, theirs) {
+  const same = (a, b) => JSON.stringify(sorted(a)) === JSON.stringify(sorted(b));
+  const settings = { ...theirs.settings };
+  for (const [k, v] of Object.entries(mine.settings || {})) if (!same(v, base.settings?.[k])) settings[k] = v;
+  const was = new Map((base.kids || []).map((k) => [k.id, k]));
+  const now = new Map((mine.kids || []).map((k) => [k.id, k]));
+  const kids = (theirs.kids || []).filter((k) => now.has(k.id) || !was.has(k.id)).map((k) => {
+    const m = now.get(k.id), b = was.get(k.id);
+    if (!m || !b) return k;
+    const out = { ...k };
+    for (const [f, v] of Object.entries(m)) if (!same(v, b[f])) out[f] = v;
+    return out;
+  });
+  for (const k of mine.kids || []) if (!was.has(k.id) && !kids.some((x) => x.id === k.id)) kids.push(k);
+  return { schemaVersion: Math.max(mine.schemaVersion || 1, theirs.schemaVersion || 1), settings, kids };
+}
+const sorted = (v) =>
+  Array.isArray(v) ? v.map(sorted) : v && typeof v === 'object' ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, sorted(v[k])])) : v;
+
 export const sortedTiers = (d) => [...d.settings.tiers].sort((a, b) => a.cost - b.cost);
 
 /*

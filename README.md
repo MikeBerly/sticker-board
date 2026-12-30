@@ -62,6 +62,10 @@ Upload the changed files. With internet, the app always loads its newest files w
 
 If the app ever fails to start, it shows a **Reload** button instead of a blank screen. Reload clears the saved copy of the app's files (never the board's data) and loads them fresh.
 
+## When an iPad has no internet
+
+It opens with its own last copy of the board. A yellow line at the top says from when the stickers are, and goes away once it is back in touch. An iPad that has no good copy yet asks for the internet instead; it never shows a made-up board. Kids and settings changed without internet are put into the newest list later, so they can't undo what was changed elsewhere. `tests/sync.test.mjs` tries all of this with a pretend Firebase.
+
 ## Adding sync later (for future you, or for Claude)
 
 - All storage goes through `store.js`, which has three methods: `load()`, `save(doc)` and `onChange(cb)`. Write a cloud adapter (Firebase or Supabase, for example) with the same three methods, then change the last lines of `store.js`. No other file needs to change.
